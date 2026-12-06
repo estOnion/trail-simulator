@@ -21,12 +21,13 @@ final class SessionActions: ObservableObject {
 
     /// Sends the same start that the Walk button sends. A no-op without an
     /// origin and a destination.
-    func startWalk(store: SessionStore, skipCooldown: Bool) async {
-        guard let o = store.origin, !store.destinations.isEmpty else { return }
+    @discardableResult
+    func startWalk(store: SessionStore, skipCooldown: Bool) async -> Bool {
+        guard let o = store.origin, !store.destinations.isEmpty else { return false }
         let dests = store.destinations.map { Destination(lat: $0.latitude, lon: $0.longitude) }
         let speed = store.speedKmh
         store.clearBreadcrumb()
-        await perform {
+        return await perform {
             let req = SessionStartRequest(
                 startLat: o.latitude, startLon: o.longitude,
                 destinations: dests,
@@ -38,22 +39,26 @@ final class SessionActions: ObservableObject {
         }
     }
 
-    func perform(_ block: @escaping () async throws -> Void) async {
+    /// Called for every failed request the user made, except a cooldown
+    /// refusal (IOS-11), so the notice center can raise its notice (IOS-37).
+    var onFailure: ((BackendError) -> Void)? = nil
+
+    /// Runs one request. Returns whether it succeeded.
+    @discardableResult
+    func perform(_ block: @escaping () async throws -> Void) async -> Bool {
         inFlight = true; errorMessage = nil; defer { inFlight = false }
         do {
             try await block()
-        } catch BackendError.cooldown(let d) {
-            cooldown = d
-        } catch BackendError.sessionAlreadyActive(let m) {
-            errorMessage = "Session already active: \(m)"
-        } catch BackendError.routing(let m) {
-            errorMessage = "Routing error: \(m)"
-        } catch BackendError.server(let code, let m) {
-            errorMessage = "Server \(code): \(m)"
-        } catch BackendError.transport(let m) {
-            errorMessage = "Network: \(m)"
+            return true
         } catch {
-            errorMessage = "\(error)"
+            let failure = (error as? BackendError) ?? BackendError.notSent(error.localizedDescription)
+            if let d = failure.cooldown {
+                cooldown = d
+            } else {
+                errorMessage = failure.controlLine
+                onFailure?(failure)
+            }
+            return false
         }
     }
 }

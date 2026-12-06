@@ -23,13 +23,22 @@ struct BackendLeader: Codable, Sendable, Identifiable {
     }
 }
 
+/// What one request told the app about reaching the backend (IOS-34).
+enum AttemptOutcome: Equatable, Sendable {
+    case answered(readable: Bool)   // an HTTP answer; readable is false when a 2xx body would not decode
+    case unanswered(Int)            // no HTTP answer; the URLError code
+}
+
 actor BackendClient {
+    /// A request with no answer after this many seconds is given up (IOS-33).
+    static let requestTimeout: TimeInterval = 15
     private var baseURL: URL
     private var deviceName: String?
     private var clientId: String?
     private let session: URLSession
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
+    private var attemptObserver: (@Sendable (AttemptOutcome) -> Void)?
 
     init(baseURL: URL, deviceName: String? = nil, clientId: String? = nil, session: URLSession = .shared) {
         self.baseURL = baseURL
@@ -53,6 +62,12 @@ actor BackendClient {
 
     func updateDeviceName(_ name: String?) {
         deviceName = name
+    }
+
+    /// Every request reports its outcome here. Only the app's main client gets
+    /// an observer, never the Test connection client (IOS-34).
+    func setAttemptObserver(_ observer: (@Sendable (AttemptOutcome) -> Void)?) {
+        attemptObserver = observer
     }
 
     func fetchStatus() async throws -> StatusSnapshot {
@@ -87,13 +102,13 @@ actor BackendClient {
         try await getJSON("/api/clients", as: LeadersResponse.self).clients
     }
 
-    /// Binds this UUID to a device. Throws BackendError.duplicateClientId on 409.
+    /// Binds this UUID to a device. A 409 is a rejection carrying the backend's reason.
     func bind(clientId: String, udid: String) async throws {
         _ = try await postJSON("/api/bind", body: BindBody(clientId: clientId, udid: udid), decode: Ok.self)
     }
 
     func follow(leaderClientId: String) async throws {
-        guard let mine = clientId else { throw BackendError.routing("no client id set") }
+        guard let mine = clientId else { throw BackendError.notSent("no client id set") }
         _ = try await postJSON("/api/follow",
                                body: FollowBody(followerClientId: mine, leaderClientId: leaderClientId),
                                decode: Ok.self)
@@ -112,9 +127,7 @@ actor BackendClient {
         ]
         var req = URLRequest(url: comps.url!)
         applyDeviceHeader(&req)
-        let (data, response) = try await session.data(for: req)
-        try checkOk(response, data: data, isStart: false)
-        return try decoder.decode(SearchResponse.self, from: data).results
+        return try await perform(req) { try self.decoder.decode(SearchResponse.self, from: $0).results }
     }
 
     // MARK: - private
@@ -139,64 +152,97 @@ actor BackendClient {
         }
     }
 
+    private func url(_ path: String) -> URL {
+        baseURL.appendingPathComponent(path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+    }
+
     private func getJSON<T: Decodable>(_ path: String, as: T.Type) async throws -> T {
-        let url = baseURL.appendingPathComponent(path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url(path))
         applyDeviceHeader(&req)
-        let (data, resp) = try await session.data(for: req)
-        try checkOk(resp, data: data, isStart: false)
-        return try decoder.decode(T.self, from: data)
+        return try await perform(req) { try self.decoder.decode(T.self, from: $0) }
     }
 
     private func postJSON<Body: Encodable, T: Decodable>(_ path: String, body: Body, decode: T.Type) async throws -> T {
-        var req = URLRequest(url: baseURL.appendingPathComponent(path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))))
+        var req = URLRequest(url: url(path))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try encoder.encode(body)
         applyDeviceHeader(&req)
-        let (data, resp) = try await session.data(for: req)
-        try checkOk(resp, data: data, isStart: path.hasSuffix("/session"), isBind: path.hasSuffix("/bind"))
-        return try decoder.decode(T.self, from: data)
+        return try await perform(req) { try self.decoder.decode(T.self, from: $0) }
     }
 
     private func postEmpty(_ path: String) async throws -> Bool {
-        var req = URLRequest(url: baseURL.appendingPathComponent(path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))))
+        var req = URLRequest(url: url(path))
         req.httpMethod = "POST"
         applyDeviceHeader(&req)
-        let (data, resp) = try await session.data(for: req)
-        try checkOk(resp, data: data, isStart: false)
-        return (try? decoder.decode(Ok.self, from: data).ok) ?? true
+        return try await perform(req) { (try? self.decoder.decode(Ok.self, from: $0).ok) ?? true }
     }
 
-    private func checkOk(_ response: URLResponse, data: Data, isStart: Bool, isBind: Bool = false) throws {
-        guard let http = response as? HTTPURLResponse else {
-            throw BackendError.transport("non-HTTP response")
-        }
-        if (200..<300).contains(http.statusCode) { return }
-
-        // Try to decode the FastAPI {"detail": ...} envelope.
-        let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"]
-
-        switch http.statusCode {
-        case 409:
-            let msg = (detail as? String) ?? "conflict"
-            if isBind { throw BackendError.duplicateClientId(msg) }
-            throw isStart ? BackendError.sessionAlreadyActive(msg) : .sessionNotActive(msg)
-        case 429:
-            if let obj = detail as? [String: Any],
-               let cooldownData = try? JSONSerialization.data(withJSONObject: obj),
-               let cd = try? decoder.decode(CooldownDetail.self, from: cooldownData) {
-                throw BackendError.cooldown(cd)
+    /// The one send path (IOS-33): classifies a failure as unanswered,
+    /// rejected or undecodable, and reports the outcome to the observer.
+    private func perform<T>(
+        _ request: URLRequest,
+        timeout: TimeInterval = BackendClient.requestTimeout,
+        decode: (Data) throws -> T
+    ) async throws -> T {
+        var req = request
+        req.timeoutInterval = timeout
+        let data: Data
+        let http: HTTPURLResponse
+        do {
+            let (d, resp) = try await session.data(for: req)
+            guard let h = resp as? HTTPURLResponse else {
+                attemptObserver?(.answered(readable: false))
+                throw BackendError.undecodable("non-HTTP response")
             }
-            throw BackendError.server(429, String(describing: detail))
-        case 502:
-            throw BackendError.routing(detail as? String ?? "routing error")
-        default:
-            // `detail` is Any?; describing it directly yields "Optional(...)".
-            let msg = (detail as? String)
-                ?? detail.map { String(describing: $0) }
-                ?? "no detail from server"
-            throw BackendError.server(http.statusCode, msg)
+            data = d; http = h
+        } catch let e as URLError {
+            if e.code == .cancelled { throw BackendError.notSent("cancelled") }
+            attemptObserver?(.unanswered(e.errorCode))
+            throw BackendError.unanswered(e)
         }
+        if !(200..<300).contains(http.statusCode) {
+            attemptObserver?(.answered(readable: true))
+            throw rejection(http.statusCode, data: data)
+        }
+        do {
+            let value = try decode(data)
+            attemptObserver?(.answered(readable: true))
+            return value
+        } catch {
+            attemptObserver?(.answered(readable: false))
+            throw BackendError.undecodable(String(describing: error))
+        }
+    }
+
+    /// A rejected request keeps its status, the body's `detail` as text and
+    /// the body's incident reference when there is one (IOS-33).
+    private func rejection(_ status: Int, data: Data) -> BackendError {
+        let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let detail = body?["detail"]
+        var message: String
+        if let s = detail as? String {
+            message = s
+        } else if let d = detail, !(d is NSNull), JSONSerialization.isValidJSONObject(d),
+                  let json = try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys]),
+                  let text = String(data: json, encoding: .utf8) {
+            message = text
+        } else {
+            message = "no detail from server"
+        }
+        var incident: IncidentRef? = nil
+        if let obj = body?["incident"] as? [String: Any],
+           let raw = try? JSONSerialization.data(withJSONObject: obj) {
+            incident = try? decoder.decode(IncidentRef.self, from: raw)
+        }
+        var cooldown: CooldownDetail? = nil
+        if status == 429, let obj = detail as? [String: Any],
+           let raw = try? JSONSerialization.data(withJSONObject: obj) {
+            cooldown = try? decoder.decode(CooldownDetail.self, from: raw)
+            if let c = cooldown { message = c.reason }
+        }
+        return BackendError(kind: .rejected(status), message: message,
+                            incident: incident, cooldown: cooldown,
+                            technical: "HTTP \(status): \(String(data: data, encoding: .utf8) ?? "")")
     }
 }

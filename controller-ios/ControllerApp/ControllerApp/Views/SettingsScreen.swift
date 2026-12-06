@@ -211,10 +211,10 @@ struct SettingsScreen: View {
             config.save()
             await client.updateClientId(newId)
             probeMessage = .ok("UUID saved ✓")
-        } catch BackendError.duplicateClientId(let detail) {
+        } catch let e as BackendError where e.status == 409 {
             // 409 covers both "that UUID is taken" and "that device is already
             // controlled by another phone" — surface the backend's reason.
-            identityError = detail
+            identityError = e.message
         } catch {
             identityError = "Couldn't validate UUID — check the backend connection."
         }
@@ -267,32 +267,21 @@ struct SettingsScreen: View {
             let snap = try await tester.fetchStatus()
             probeMessage = .ok("OK — state: \(snap.state.rawValue)")
             await loadDevices()
-        } catch let BackendError.transport(msg) {
-            probeMessage = .failure("Can't reach backend — \(friendlyTransport(msg))")
-        } catch let BackendError.server(code, detail) {
-            // The backend answered, so the network is fine; the detail says
-            // which device/identity scenario it rejected.
-            probeMessage = .failure("Backend reachable but rejected the request (HTTP \(code)): \(detail)")
-        } catch let BackendError.routing(msg) {
-            probeMessage = .failure("Routing error — \(msg)")
-        } catch let urlErr as URLError {
-            probeMessage = .failure("Can't reach backend — \(friendlyURLError(urlErr))")
+        } catch let e as BackendError {
+            switch e.kind {
+            case .rejected(let code):
+                // The backend answered, so the network is fine; the detail says
+                // which device/identity scenario it rejected.
+                probeMessage = .failure("Backend reachable but rejected the request (HTTP \(code)): \(e.message)")
+            case .unanswered:
+                probeMessage = .failure("Can't reach backend — \(e.message)")
+            case .undecodable:
+                probeMessage = .failure("Backend answered, but the app cannot read it; the app and backend versions probably differ")
+            case .notSent:
+                probeMessage = .failure("Connection failed")
+            }
         } catch {
             probeMessage = .failure("Connection failed")
-        }
-    }
-
-    private func friendlyTransport(_ msg: String) -> String {
-        msg.isEmpty ? "no response" : msg
-    }
-
-    private func friendlyURLError(_ e: URLError) -> String {
-        switch e.code {
-        case .cannotConnectToHost: return "host refused connection"
-        case .cannotFindHost:      return "host not found"
-        case .timedOut:            return "request timed out"
-        case .notConnectedToInternet: return "no network"
-        default: return e.localizedDescription
         }
     }
 }

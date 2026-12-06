@@ -96,7 +96,7 @@ actor LiveStatusSubscriber {
     /// Static helpers — kept static so they're testable without spinning up a real task.
     static func decodeFrame(_ text: String) throws -> StatusSnapshot {
         guard let data = text.data(using: .utf8) else {
-            throw BackendError.transport("non-utf8 frame")
+            throw BackendError.undecodable("non-utf8 frame")
         }
         return try JSONDecoder().decode(StatusSnapshot.self, from: data)
     }
