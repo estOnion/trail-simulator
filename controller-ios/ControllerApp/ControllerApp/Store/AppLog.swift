@@ -85,6 +85,28 @@ final class AppLog: ObservableObject {
         return Array(lines.suffix(Self.maxEntries))
     }
 
+    // MARK: - Sending (IOS-42)
+
+    /// The whole log as one user report: a message with the number of entries
+    /// and their time span, and the newest 500 lines.
+    func userReport(now: Date? = nil) -> ClientReport {
+        let first = entries.first?.time ?? (now ?? self.now())
+        let last = entries.last?.time ?? first
+        let stamp = ISO8601DateFormatter()
+        return ClientReport(
+            reportId: UUID().uuidString, code: "client.user_report",
+            message: "App log sent by the user: \(entries.count) entries from \(stamp.string(from: first)) to \(stamp.string(from: last)).",
+            startedAt: first, endedAt: last, attempts: 0,
+            appBuild: AppInfo.build, osVersion: AppInfo.osVersion, log: reportLines())
+    }
+
+    /// What the log screen says when sending failed: a 422 means the backend
+    /// is too old to take app logs; anything else gives its reason in words.
+    static func sendFailureText(_ e: BackendError) -> String {
+        if e.status == 422 { return "The backend is too old to accept app logs." }
+        return e.controlLine
+    }
+
     // MARK: - Disk
 
     private static func line(_ e: Entry) -> Data? {

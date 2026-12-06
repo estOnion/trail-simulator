@@ -86,4 +86,22 @@ final class AppLogTests: XCTestCase {
         l.append("line one\nline two")
         XCTAssertEqual(l.reportLines().count, 2)
     }
+
+    func testTheUserReportCarriesTheLogAndASummary() {
+        let l = log()
+        l.append("first"); clock = clock.addingTimeInterval(120); l.append("second")
+        let r = l.userReport()
+        XCTAssertEqual(r.code, "client.user_report")
+        XCTAssertEqual(r.log, l.reportLines())
+        XCTAssertTrue(r.message.contains("2 entries"))
+        XCTAssertEqual(r.endedAt.timeIntervalSince(r.startedAt), 120)
+        XCTAssertEqual(r.attempts, 0)
+    }
+
+    func testSendFailureWording() {
+        XCTAssertEqual(AppLog.sendFailureText(BackendError(kind: .rejected(422), message: "x")),
+                       "The backend is too old to accept app logs.")
+        XCTAssertEqual(AppLog.sendFailureText(BackendError.unanswered(URLError(.timedOut))), "Network: request timed out")
+        XCTAssertEqual(AppLog.sendFailureText(BackendError(kind: .rejected(500), message: "boom")), "Server 500: boom")
+    }
 }

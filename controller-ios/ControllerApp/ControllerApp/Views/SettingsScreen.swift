@@ -4,6 +4,8 @@ struct SettingsScreen: View {
     @Binding var config: BackendConfig
     let client: BackendClient
     @EnvironmentObject var store: SessionStore
+    @EnvironmentObject var appLog: AppLog
+    @State private var showLog = false
     @State private var urlText: String = ""
     @State private var saving: Bool = false
     @State private var connecting: Bool = false
@@ -120,6 +122,10 @@ struct SettingsScreen: View {
                     .disabled(connecting)
                 }
 
+                Section("Diagnostics") {
+                    Button("Error log") { showLog = true }
+                }
+
                 Section("Build") {
                     Text("ControllerApp · iOS 17+").font(.caption).foregroundStyle(.secondary)
                 }
@@ -147,6 +153,9 @@ struct SettingsScreen: View {
                 clientIdText = config.clientId
             }
             .task { await loadDevices() }
+            .sheet(isPresented: $showLog) {
+                LogScreen(log: appLog, client: client, backendURL: config.baseURL)
+            }
         }
     }
 

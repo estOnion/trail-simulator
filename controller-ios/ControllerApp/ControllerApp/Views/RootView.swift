@@ -84,6 +84,7 @@ struct RootView: View {
                     .tag(Tab.settings)
             }
         }
+        .environmentObject(appLog)
         .task {
             // Every request of the main client tells the monitor whether the
             // backend answered (IOS-34). Test connection uses its own client.
@@ -143,7 +144,7 @@ struct RootView: View {
             SafariView(url: page.url).ignoresSafeArea()
         }
         .sheet(isPresented: $showLog) {
-            LogScreen(log: appLog)
+            LogScreen(log: appLog, client: client, backendURL: config.baseURL)
         }
     }
 
