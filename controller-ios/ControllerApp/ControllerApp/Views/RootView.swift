@@ -57,7 +57,7 @@ struct RootView: View {
                 switch event {
                 case .snapshot(let snap):
                     store.apply(snapshot: snap)
-                case .connected:
+                case .connected, .undecodable:
                     break
                 case .disconnected:
                     store.noteConnectionDropped(viewingSettings: selectedTab == .settings)

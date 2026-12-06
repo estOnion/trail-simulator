@@ -2,10 +2,24 @@ import Foundation
 
 /// Events emitted by the live subscriber: status updates plus connection
 /// transitions so the UI can reflect real reachability (e.g. a tab badge).
-enum LiveEvent {
+enum LiveEvent: Equatable {
     case snapshot(StatusSnapshot)
     case connected
-    case disconnected
+    /// A frame the app could not decode; the connection stays up (IOS-16).
+    case undecodable
+    case disconnected(LiveDrop)
+}
+
+/// Why a live connection ended (IOS-16): a handshake the backend refused with
+/// an HTTP status, a connection that got no answer, or an established stream
+/// that dropped.
+struct LiveDrop: Equatable, Sendable {
+    /// The stream had delivered at least one frame.
+    let wasConnected: Bool
+    /// The HTTP status of a handshake the backend refused (never 101).
+    let httpStatus: Int?
+    /// The URLError code when there was no HTTP answer.
+    let urlErrorCode: Int?
 }
 
 /// Subscribes to `/ws/live` and yields `LiveEvent`s as an AsyncStream.
@@ -42,6 +56,7 @@ actor LiveStatusSubscriber {
                 // receive means the connection dropped. Announce each transition
                 // once per cycle so the UI sees connected/disconnected edges.
                 var announcedConnected = false
+                var drop = LiveDrop(wasConnected: false, httpStatus: nil, urlErrorCode: nil)
                 do {
                     while !Task.isCancelled {
                         let msg = try await task.receive()
@@ -51,26 +66,21 @@ actor LiveStatusSubscriber {
                         }
                         switch msg {
                         case .string(let text):
-                            if let snap = try? Self.decodeFrame(text) {
-                                cont.yield(.snapshot(snap))
-                            }
+                            cont.yield(Self.event(forFrame: text))
                         case .data(let data):
-                            if let text = String(data: data, encoding: .utf8),
-                               let snap = try? Self.decodeFrame(text) {
-                                cont.yield(.snapshot(snap))
-                            }
+                            cont.yield(Self.event(forFrame: String(data: data, encoding: .utf8) ?? ""))
                         @unknown default:
                             break
                         }
                     }
                 } catch {
-                    // fall through to backoff
+                    drop = Self.drop(error: error, response: task.response, wasConnected: announcedConnected)
                 }
 
                 task.cancel(with: .normalClosure, reason: nil)
                 if Task.isCancelled { break }
 
-                cont.yield(.disconnected)
+                cont.yield(.disconnected(drop))
                 try? await Task.sleep(nanoseconds: backoff)
                 backoff = min(backoff * 2, cap)
             }
@@ -91,6 +101,23 @@ actor LiveStatusSubscriber {
 
     private func setTask(_ t: URLSessionWebSocketTask) {
         task = t
+    }
+
+    /// A frame becomes a snapshot, or `.undecodable` when it cannot be read.
+    static func event(forFrame text: String) -> LiveEvent {
+        if let snap = try? decodeFrame(text) { return .snapshot(snap) }
+        return .undecodable
+    }
+
+    /// Reads why a receive failed. A response other than 101 before the first
+    /// frame is the backend refusing the handshake; no response is no answer.
+    static func drop(error: Error, response: URLResponse?, wasConnected: Bool) -> LiveDrop {
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if !wasConnected, let status, status != 101 {
+            return LiveDrop(wasConnected: false, httpStatus: status, urlErrorCode: nil)
+        }
+        return LiveDrop(wasConnected: wasConnected, httpStatus: nil,
+                        urlErrorCode: (error as? URLError)?.errorCode)
     }
 
     /// Static helpers — kept static so they're testable without spinning up a real task.
