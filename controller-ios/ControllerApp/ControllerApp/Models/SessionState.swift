@@ -27,8 +27,14 @@ extension SessionState {
         incidentCode: String?, pinStage: SessionStore.PinStage,
         inFlight: Bool, following: Bool
     ) -> Bool {
-        incidentCode == "route.service_down" && self == .error && !following
-            && canStartWalk(pinStage: pinStage, inFlight: inFlight)
+        incidentCode == "route.service_down"
+            && canTryAgain(pinStage: pinStage, inFlight: inFlight, following: following)
+    }
+
+    /// "Try again" can work now (IOS-38): the state is error, the app is not
+    /// following and Walk itself would be enabled.
+    func canTryAgain(pinStage: SessionStore.PinStage, inFlight: Bool, following: Bool) -> Bool {
+        self == .error && !following && canStartWalk(pinStage: pinStage, inFlight: inFlight)
     }
 
     var showsPause: Bool { self == .running }

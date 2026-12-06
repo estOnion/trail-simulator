@@ -293,7 +293,6 @@ final class ConnectionMonitor: ObservableObject {
                             message: "Cannot reach \(o.url): \(o.lastReason) (\(o.attempts) failed attempt\(o.attempts == 1 ? "" : "s")).",
                             remedy: catalogue.remedy(for: code), incidentId: nil,
                             action: diagnosis.action), userInitiated: false)
-        log.append("Notice raised: \(diagnosis.title)", code: code)
     }
 
     private func raiseUndecodableNotice() {

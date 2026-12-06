@@ -2,14 +2,16 @@ import SwiftUI
 
 struct MapTabView: View {
     @EnvironmentObject var store: SessionStore
+    @EnvironmentObject var monitor: ConnectionMonitor
+    @EnvironmentObject var catalogue: IncidentCatalogue
     let client: BackendClient
-    @StateObject private var actions: SessionActions
+    let backendURL: URL
+    @ObservedObject var actions: SessionActions
+    /// Runs a notice's action (the pill's alert offers the same one a notice does).
+    let onAction: (NoticeAction, Notice) -> Void
+    /// Opens an incident in the observatory sheet (IOS-43).
+    let onOpenIncident: (Int) -> Void
     @State private var showFollow = false
-
-    init(client: BackendClient) {
-        self.client = client
-        _actions = StateObject(wrappedValue: SessionActions(client: client))
-    }
 
     private var isFollowing: Bool {
         store.watchingLeaderId != nil || store.state == .following
@@ -55,16 +57,13 @@ struct MapTabView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     MapStatePill(
                         state: store.state,
-                        detail: store.latest?.lastError,
-                        remedy: store.latest?.lastIncident?.remedy,
-                        offersTryAgain: store.state.showsTryAgain(
-                            incidentCode: store.latest?.lastIncident?.code,
-                            pinStage: store.pinSelectionStage,
-                            inFlight: actions.inFlight,
-                            following: isFollowing),
-                        tryAgain: {
-                            Task { await actions.startWalk(store: store, skipCooldown: false) }
-                        })
+                        condition: monitor.condition,
+                        explanation: explanation,
+                        isPossible: { ActionTable.isPossible($0, in: situation) },
+                        canOpenIncident: { ObservatoryLinks.observatoryURL(base: backendURL, incident: $0) != nil },
+                        cooldownTimeLeft: { store.cooldownTimeLeft() },
+                        onAction: onAction,
+                        onOpenIncident: onOpenIncident)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showFollow = true } label: {
@@ -78,6 +77,28 @@ struct MapTabView: View {
         }
     }
 
+    private var situation: ActionTable.Situation {
+        ActionTable.Situation(
+            state: store.state, pinStage: store.pinSelectionStage,
+            hasPin: store.origin != nil || !store.destinations.isEmpty,
+            hasPosition: store.currentPosition != nil, inFlight: actions.inFlight,
+            following: isFollowing, backendURL: backendURL)
+    }
+
+    /// What tapping the pill explains (IOS-14): the connection when the stream
+    /// is not delivering, else the session's backend error, else nothing.
+    private var explanation: Notice? {
+        if monitor.condition != .live {
+            return monitor.conditionNotice(lastState: store.latest?.state, lastStateAt: store.latestAt)
+        }
+        guard let snap = store.latest, let message = snap.lastError, !message.isEmpty else { return nil }
+        let code = snap.lastIncident?.code
+        return Notice(identity: snap.lastIncident.map { Notice.incidentIdentity($0.id) } ?? message,
+                      source: .snapshot, code: code, title: "Session \(snap.state.rawValue)",
+                      message: message, remedy: snap.lastIncident?.remedy ?? catalogue.remedy(for: code),
+                      incidentId: snap.lastIncident?.id, action: ActionTable.action(for: code))
+    }
+
     private func stopFollowing() async {
         if store.watchingLeaderId != nil {
             store.watchingLeaderId = nil
@@ -87,23 +108,22 @@ struct MapTabView: View {
     }
 }
 
+/// The state pill (IOS-13, IOS-14). It shows the session state while the live
+/// stream is delivering, otherwise the connection's condition, and explains
+/// either on tap when there is something to explain.
 private struct MapStatePill: View {
     let state: SessionState
-    /// Backend `last_error` for the current snapshot. When present the pill
-    /// becomes tappable and shows the full message in an alert, since the
-    /// toolbar is too narrow to render it inline.
-    let detail: String?
-    /// The catalogue remedy for the incident behind `detail` (IOS-32), shown
-    /// as its own paragraph. Never copied: Copy takes the message only.
-    let remedy: String?
-    /// Whether the alert offers "Try again" (`SessionState.showsTryAgain`).
-    let offersTryAgain: Bool
-    /// Sends the same start as Walk.
-    let tryAgain: () -> Void
+    let condition: ConnectionMonitor.Condition
+    let explanation: Notice?
+    let isPossible: (NoticeAction) -> Bool
+    let canOpenIncident: (Int) -> Bool
+    let cooldownTimeLeft: () -> TimeInterval
+    let onAction: (NoticeAction, Notice) -> Void
+    let onOpenIncident: (Int) -> Void
     @State private var showDetail = false
 
     var body: some View {
-        if let detail, !detail.isEmpty {
+        if let explanation {
             Button { showDetail = true } label: {
                 HStack(spacing: 3) {
                     label
@@ -112,34 +132,59 @@ private struct MapStatePill: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(color)
-            .alert("Session \(state.rawValue)", isPresented: $showDetail) {
-                if offersTryAgain {
-                    Button("Try again") { tryAgain() }
+            .alert(explanation.title, isPresented: $showDetail) {
+                if let action = explanation.action, isPossible(action) {
+                    Button(action.title) { onAction(action, explanation) }
                 }
-                Button("Copy") { UIPasteboard.general.string = detail }
+                if let id = explanation.incidentId, canOpenIncident(id) {
+                    Button("Open in Observatory") { onOpenIncident(id) }
+                }
+                Button("Copy") { UIPasteboard.general.string = explanation.message }
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(alertText(message: detail))
+                Text(alertText(explanation))
             }
         } else {
             label
         }
     }
 
-    /// The message, then the remedy as a separate paragraph when there is one.
-    private func alertText(message: String) -> String {
-        guard let remedy, !remedy.isEmpty else { return message }
-        return message + "\n\n" + remedy
+    /// The message, the cooldown time left for a cooldown refusal, then the
+    /// remedy as a separate paragraph when there is one.
+    private func alertText(_ n: Notice) -> String {
+        var text = n.message
+        if n.code == "safety.cooldown" {
+            text += "\nCooldown time left: \(Int(cooldownTimeLeft().rounded(.up))) s"
+        }
+        guard let remedy = n.remedy, !remedy.isEmpty else { return text }
+        return text + "\n\n" + remedy
+    }
+
+    private var shownText: String {
+        switch condition {
+        case .live: return state.rawValue
+        case .connecting: return "connecting"
+        case .offline: return "offline"
+        case .refused: return "refused"
+        case .disconnected: return "disconnected"
+        }
     }
 
     private var label: some View {
-        Text(state.rawValue)
+        Text(shownText)
             .font(.caption).bold()
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(color.opacity(0.2), in: Capsule())
             .foregroundStyle(color)
     }
+
     private var color: Color {
+        switch condition {
+        case .offline, .refused: return .red
+        case .connecting: return .blue
+        case .disconnected: return .secondary
+        case .live: break
+        }
         switch state {
         case .running:      return .green
         case .paused:       return .orange

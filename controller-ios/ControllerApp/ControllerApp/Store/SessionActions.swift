@@ -22,12 +22,13 @@ final class SessionActions: ObservableObject {
     /// Sends the same start that the Walk button sends. A no-op without an
     /// origin and a destination.
     @discardableResult
-    func startWalk(store: SessionStore, skipCooldown: Bool) async -> Bool {
+    func startWalk(store: SessionStore, skipCooldown: Bool, raise: Bool = true) async -> Bool {
         guard let o = store.origin, !store.destinations.isEmpty else { return false }
+        onStart?()
         let dests = store.destinations.map { Destination(lat: $0.latitude, lon: $0.longitude) }
         let speed = store.speedKmh
         store.clearBreadcrumb()
-        return await perform {
+        return await perform(raise: raise) {
             let req = SessionStartRequest(
                 startLat: o.latitude, startLon: o.longitude,
                 destinations: dests,
@@ -43,20 +44,38 @@ final class SessionActions: ObservableObject {
     /// refusal (IOS-11), so the notice center can raise its notice (IOS-37).
     var onFailure: ((BackendError) -> Void)? = nil
 
+    /// Called when a start is sent (Walk, Try again, Skip cooldown): the notice
+    /// center forgets the acknowledgements of backend incidents (IOS-37, rule 4).
+    var onStart: (() -> Void)? = nil
+
+    /// The failure of the latest request, for the caller that asked not to raise it.
+    private(set) var lastFailure: BackendError? = nil
+
+    /// Raises a user-initiated notice for each failure and logs it (IOS-37, IOS-41).
+    func attach(notices: NoticeCenter, log: AppLog, catalogue: IncidentCatalogue) {
+        onStart = { notices.forgetIncidentAcknowledgements() }
+        onFailure = { e in
+            log.append("Request failed: \(e.technical.isEmpty ? e.message : e.technical)",
+                       code: e.incident?.code, incidentId: e.incident?.id)
+            notices.post(Notice.failure(e, remedyFor: catalogue.remedy(for:)), userInitiated: true)
+        }
+    }
+
     /// Runs one request. Returns whether it succeeded.
     @discardableResult
-    func perform(_ block: @escaping () async throws -> Void) async -> Bool {
-        inFlight = true; errorMessage = nil; defer { inFlight = false }
+    func perform(raise: Bool = true, _ block: @escaping () async throws -> Void) async -> Bool {
+        inFlight = true; errorMessage = nil; lastFailure = nil; defer { inFlight = false }
         do {
             try await block()
             return true
         } catch {
             let failure = (error as? BackendError) ?? BackendError.notSent(error.localizedDescription)
+            lastFailure = failure
             if let d = failure.cooldown {
                 cooldown = d
             } else {
                 errorMessage = failure.controlLine
-                onFailure?(failure)
+                if raise { onFailure?(failure) }
             }
             return false
         }

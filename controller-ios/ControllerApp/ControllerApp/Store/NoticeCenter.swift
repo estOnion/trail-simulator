@@ -9,6 +9,11 @@ final class NoticeCenter: ObservableObject {
     /// Remembered only until the app is closed (rule 8).
     private var acknowledged: Set<String> = []
 
+    private weak var log: AppLog?
+
+    /// Every notice raised and what the user did with it goes to the app log (IOS-41).
+    func attach(log: AppLog) { self.log = log }
+
     var banner: Notice? { pending.last }
     var moreCount: Int { max(0, pending.count - 1) }
 
@@ -17,6 +22,7 @@ final class NoticeCenter: ObservableObject {
     /// notice already waiting is updated in place (rule 1).
     func post(_ notice: Notice, userInitiated: Bool) {
         if !userInitiated && acknowledged.contains(notice.identity) { return }
+        log?.append("Notice raised: \(notice.title). \(notice.message)", code: notice.code, incidentId: notice.incidentId)
         if let i = pending.firstIndex(where: { $0.identity == notice.identity }) {
             var n = notice
             n.resolved = false
@@ -28,6 +34,9 @@ final class NoticeCenter: ObservableObject {
 
     /// "Got it": the notice goes and its identity is remembered.
     func acknowledge(_ identity: String) {
+        if let n = pending.first(where: { $0.identity == identity }) {
+            log?.append("Notice acknowledged: \(n.title)", code: n.code, incidentId: n.incidentId)
+        }
         pending.removeAll { $0.identity == identity }
         acknowledged.insert(identity)
     }
@@ -36,6 +45,7 @@ final class NoticeCenter: ObservableObject {
     /// its action and still waits for "Got it".
     func resolve(_ identity: String, title: String? = nil) {
         guard let i = pending.firstIndex(where: { $0.identity == identity }), !pending[i].resolved else { return }
+        log?.append("Notice resolved: \(pending[i].title)", code: pending[i].code, incidentId: pending[i].incidentId)
         pending[i].resolved = true
         pending[i].action = nil
         if let title { pending[i].title = title }

@@ -105,8 +105,7 @@ enum ActionTable {
     static func isPossible(_ action: NoticeAction, in s: Situation) -> Bool {
         switch action {
         case .tryAgain:
-            return s.state == .error && !s.following
-                && s.state.canStartWalk(pinStage: s.pinStage, inFlight: s.inFlight)
+            return s.state.canTryAgain(pinStage: s.pinStage, inFlight: s.inFlight, following: s.following)
         case .stopWalk:
             return s.state.showsStop && !s.following
         case .resetGPS:
