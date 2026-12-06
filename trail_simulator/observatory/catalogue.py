@@ -40,18 +40,18 @@ _ENTRIES = [
        "The host could not get a route from the public OSRM router; your "
        "device's connection to the host is fine. Check the host's internet "
        "connection, or wait a minute if the router is busy, then walk again."),
-    _e("device.tunnel_down", (FAULT,),
+    _e("device.tunnel_down", (FAULT, REJECTION),
        "Start the tunnel on the host: `sudo pymobiledevice3 remote tunneld`. "
        "Auto-resume continues once the phone is reachable."),
-    _e("device.not_reachable", (FAULT,),
+    _e("device.not_reachable", (FAULT, REJECTION),
        "Connect the iPhone to the host by USB, unlock it and tap Trust, or put it "
        "on the host's Wi-Fi with Wi-Fi connections enabled."),
-    _e("device.multiple", (FAULT,),
+    _e("device.multiple", (FAULT, REJECTION),
        "Restart the backend with `--udid` for the phone you mean."),
-    _e("device.connection_lost", (FAULT,),
+    _e("device.connection_lost", (FAULT, REJECTION),
        "Usually a Wi-Fi change; wait for auto-resume, or check the phone is on "
        "the host's network and the tunnel is running."),
-    _e("device.adb", (FAULT,),
+    _e("device.adb", (FAULT, REJECTION),
        "Check `adb devices` lists the phone, that it is rooted Android 12+, and "
        "that platform-tools is installed."),
     _e("session.auto_resume_failed", (FAULT,),

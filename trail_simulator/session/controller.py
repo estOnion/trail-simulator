@@ -372,6 +372,27 @@ class SessionController:
                 self._state = SessionState.idle
                 await self._broadcast()
 
+    async def reconnect_device(self) -> str:
+        """Rebuild the device's connection without disturbing a walk (SES-30).
+        Returns ``in_use``, ``resuming``, ``holding`` or ``ready``; a failed
+        rebuild raises the device's failure and changes nothing here."""
+        async with self._lifecycle_lock:
+            if self._state in (
+                SessionState.starting,
+                SessionState.running,
+                SessionState.paused,
+                SessionState.stopping,
+                SessionState.following,
+            ):
+                return "in_use"
+            await self._device.rebuild()
+            if self._state == SessionState.reconnecting:
+                return "resuming"
+            if self._state == SessionState.idle and self._current is not None:
+                await self._device.set(*self._current)
+                return "holding"
+            return "ready"
+
     async def reset_device(self) -> None:
         """Release the phone back to real GPS (full clear + disconnect).
         Only valid when settled — the UI must stop an active session first."""

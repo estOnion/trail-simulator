@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict
 from typing import Awaitable, Callable
 from urllib.parse import unquote
@@ -12,6 +13,7 @@ from ..device.registry import (
     DeviceRegistry,
     DuplicateClientIdError,
 )
+from ..device.injector import DeviceUnavailable
 from ..geocode import GeocodeError, search as geocode_search
 from ..routing.osrm import RouteError
 from .diagnostics import diagnose_unroutable
@@ -56,6 +58,9 @@ class FollowReq(BaseModel):
 class UnfollowReq(BaseModel):
     client_id: str = Field(..., min_length=1)
 
+
+# API-39: the longest a device reconnect may take before it answers 503.
+RECONNECT_TIMEOUT_S = 20.0
 
 Discoverer = Callable[[], Awaitable[list[tuple[str, str, str]]]]
 
@@ -315,6 +320,33 @@ def build_router(
         except RuntimeError as e:
             raise _conflict(e)
         return {"ok": True}
+
+    @r.post("/device/reconnect")
+    async def device_reconnect(
+        x_client_id: str | None = Header(default=None),
+        x_device_name: str | None = Header(default=None),
+        client: str | None = Query(default=None),
+        device: str | None = Query(default=None),
+    ):
+        """Look for the phone again and rebuild its connection (API-39)."""
+        if discover is not None:
+            registry.sync(await discover())
+        controller = _resolve(x_client_id, x_device_name, client, device)
+        try:
+            outcome = await asyncio.wait_for(
+                controller.reconnect_device(), RECONNECT_TIMEOUT_S
+            )
+        except DeviceUnavailable as e:
+            raise CodedHTTPException(503, f"device: {e}", e.code or "device.connection_lost")
+        except TimeoutError:
+            raise CodedHTTPException(
+                503,
+                f"device: rebuilding the connection took longer than {RECONNECT_TIMEOUT_S:g} s",
+                "device.connection_lost",
+            )
+        except OSError as e:
+            raise CodedHTTPException(503, f"device: {e}", "device.connection_lost")
+        return {"ok": True, "outcome": outcome}
 
     @r.get("/search")
     async def search(q: str = "", limit: int = 8):
