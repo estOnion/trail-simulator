@@ -22,6 +22,7 @@ class ClientReport(BaseModel):
     attempts: int = Field(..., ge=0)
     app_build: str
     os_version: str
+    log: list[str] | None = Field(default=None, max_length=500)
 
     @field_validator("report_id")
     @classmethod
@@ -100,6 +101,7 @@ def build_incident_router(journal: Journal, identity: Identity, registry: Any) -
                 offset_s=offset,
                 client_times=(rep.started_at.isoformat(), rep.ended_at.isoformat()),
                 sent_at=batch.sent_at.isoformat(),
+                log=rep.log,
             )
             accepted.append({"report_id": rid, "id": ref["id"]})
         return {"accepted": accepted, "duplicates": duplicates}

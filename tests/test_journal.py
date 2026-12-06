@@ -265,6 +265,8 @@ def test_every_code_in_the_source_is_in_the_catalogue():
 
 def test_client_codes_are_the_client_failure_ones():
     assert catalogue.is_client_code("client.unreachable")
+    assert catalogue.is_client_code("client.user_report")
+    assert catalogue.remedy_for("client.user_report")
     assert not catalogue.is_client_code("route.no_route")
     assert not catalogue.is_client_code("nope")
 

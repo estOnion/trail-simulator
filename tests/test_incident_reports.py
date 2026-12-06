@@ -220,3 +220,51 @@ def test_lowercase_upload_then_uppercase_is_one_report(rig):
 
     assert body["accepted"] == [] and body["duplicates"] == [rid.upper()]
     assert len(journal.list()[0]) == 1
+
+
+# ---- user reports and the app log (OBS-17, API-34, API-36) --------------------
+def test_user_report_is_stored_with_its_log(rig):
+    client, journal, _ = rig
+    log = [f"line {i}" for i in range(40)]
+
+    body = _post(client, [_report(code="client.user_report", log=log)]).json()
+
+    row = journal.get(body["accepted"][0]["id"])
+    assert row["code"] == "client.user_report"
+    assert row["kind"] == "client_failure" and row["source"] == "client"
+    assert row["log"] == log
+    assert row["remedy"]
+    r = client.get(f"/api/incidents/{row['id']}")
+    assert r.json()["log"] == log
+
+
+def test_user_report_has_no_outage_explanation(rig):
+    client, journal, _ = rig
+    body = _post(client, [_report(code="client.user_report", log=["x"])]).json()
+    row = journal.get(body["accepted"][0]["id"])
+    assert row["host_during_outage"] is None
+
+    body = _post(client, [_report()]).json()
+    assert journal.get(body["accepted"][0]["id"])["host_during_outage"] is not None
+
+
+def test_long_log_lines_are_cut(rig):
+    client, journal, _ = rig
+    body = _post(client, [_report(log=["a" * 2000, "short"])]).json()
+    log = journal.get(body["accepted"][0]["id"])["log"]
+    assert len(log[0]) == 500 and log[0].endswith("…")
+    assert log[1] == "short"
+
+
+def test_more_than_500_log_lines_is_refused(rig):
+    client, journal, _ = rig
+    r = _post(client, [_report(log=["x"] * 501)])
+    assert r.status_code == 422
+    assert journal.list()[0] == []
+    assert _post(client, [_report(log=["x"] * 500)]).status_code == 200
+
+
+def test_report_without_log_is_still_accepted(rig):
+    client, journal, _ = rig
+    body = _post(client, [_report()]).json()
+    assert journal.get(body["accepted"][0]["id"])["log"] is None

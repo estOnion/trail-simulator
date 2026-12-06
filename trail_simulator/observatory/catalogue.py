@@ -44,8 +44,8 @@ _ENTRIES = [
        "Start the tunnel on the host: `sudo pymobiledevice3 remote tunneld`. "
        "Auto-resume continues once the phone is reachable."),
     _e("device.not_reachable", (FAULT,),
-       "Connect the iPhone by USB and tap Trust, or put it on the host's Wi-Fi "
-       "with Wi-Fi connections enabled."),
+       "Connect the iPhone to the host by USB, unlock it and tap Trust, or put it "
+       "on the host's Wi-Fi with Wi-Fi connections enabled."),
     _e("device.multiple", (FAULT,),
        "Restart the backend with `--udid` for the phone you mean."),
     _e("device.connection_lost", (FAULT,),
@@ -116,6 +116,9 @@ _ENTRIES = [
        "The backend answered too slowly; check the host's load and the network."),
     _e("client.undecodable", (CLIENT_FAILURE,),
        "The app and backend versions probably differ; update both."),
+    _e("client.user_report", (CLIENT_FAILURE,),
+       "The user sent this from the Controller app's log screen; read the app log "
+       "below for what the app saw."),
     _e(UNEXPECTED, (FAULT, REJECTION), None),
 ]
 

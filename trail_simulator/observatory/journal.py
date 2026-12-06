@@ -306,11 +306,13 @@ class Journal:
         offset_s: float,
         client_times: tuple[str, str],
         sent_at: str,
+        log: list[str] | None = None,
     ) -> dict:
         """Store one reported client failure (OBS-04). ``started_at`` and
         ``ended_at`` are already on the host's clock. Raises on a storage error
         so the client keeps the report queued."""
         now = self.clock()
+        lines = json.dumps([_cut(l, MAX_LOG_LINE) for l in log]) if log else None
         context = {
             "client_started_at": client_times[0],
             "client_ended_at": client_times[1],
@@ -321,13 +323,13 @@ class Journal:
         cur = self._conn.execute(
             "INSERT INTO incidents (kind, code, remedy, source, message, first_seen, "
             "last_seen, count, client_id, device_udid, device_name, backend_version, "
-            "attempts, app_build, os_version, report_id, context) "
-            "VALUES ('client_failure', ?, ?, 'client', ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "attempts, app_build, os_version, report_id, context, log_lines) "
+            "VALUES ('client_failure', ?, ?, 'client', ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 code, catalogue.remedy_for(code), _cut(message, MAX_MESSAGE),
                 started_at, ended_at, client_id, device_udid, device_name,
                 self.version, attempts, _cut(app_build, MAX_SHORT),
-                _cut(os_version, MAX_SHORT), report_id, json.dumps(context),
+                _cut(os_version, MAX_SHORT), report_id, json.dumps(context), lines,
             ),
         )
         return self._ref(cur.lastrowid, code)
@@ -395,9 +397,10 @@ class Journal:
                 "os_version": r["os_version"],
                 **ctx,
             }
-            out["host_during_outage"] = self.availability.host_during(
-                r["first_seen"], r["last_seen"]
-            )
+            if code != "client.user_report":
+                out["host_during_outage"] = self.availability.host_during(
+                    r["first_seen"], r["last_seen"]
+                )
         return out
 
     def list(
