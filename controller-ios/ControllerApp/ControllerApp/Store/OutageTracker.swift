@@ -12,6 +12,8 @@ struct OutageTracker: Equatable {
         var lastFailedAt: Date
         var attempts: Int
         var lastReason: String
+        /// The URLError code of the last failed attempt.
+        var lastCode: Int
         var diagnosis: String
         var url: String
         var clientId: String
@@ -85,13 +87,14 @@ struct OutageTracker: Equatable {
             o.attempts += 1
             o.lastFailedAt = at
             o.lastReason = reason
+            o.lastCode = code
             o.diagnosis = diagnosis
             o.allTimedOut = o.allTimedOut && timedOut
             outage = o
             return false
         }
         outage = Outage(id: UUID(), startedAt: at, lastFailedAt: at, attempts: 1,
-                        lastReason: reason, diagnosis: diagnosis, url: url, clientId: clientId,
+                        lastReason: reason, lastCode: code, diagnosis: diagnosis, url: url, clientId: clientId,
                         allTimedOut: timedOut, beganWithLiveDrop: liveDrop)
         return true
     }

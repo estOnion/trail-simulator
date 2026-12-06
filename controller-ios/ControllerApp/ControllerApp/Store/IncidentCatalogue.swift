@@ -42,6 +42,9 @@ final class IncidentCatalogue: ObservableObject {
         return Self.builtInClientRemedies[code]
     }
 
+    /// Whether a fetch is still wanted this launch.
+    var needsRefresh: Bool { !fetchedThisLaunch }
+
     /// Fetches the catalogue once per launch, the first time it can. A failed
     /// fetch changes nothing and may be tried again.
     func refreshOnce(using fetcher: IncidentCodeFetching) async {

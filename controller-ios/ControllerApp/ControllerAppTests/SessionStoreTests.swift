@@ -107,4 +107,19 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(store.destinations.count, 0)
         XCTAssertEqual(store.pinSelectionStage, .origin)
     }
+
+    func testCooldownTimeLeftCountsDownFromTheSnapshot() {
+        let store = SessionStore()
+        let arrived = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(store.cooldownTimeLeft(now: arrived), 0)
+        let snap = StatusSnapshot(state: .error, sessionId: nil, currentLat: nil, currentLon: nil,
+                                  targetLat: nil, targetLon: nil, speedKmh: 0, progressM: 0, totalM: 0,
+                                  lastError: "cooldown", lastIncident: nil, cooldownRemainingS: 120,
+                                  stepsSent: 0, stepCompanions: [])
+        store.apply(snapshot: snap, at: arrived)
+        XCTAssertEqual(store.cooldownTimeLeft(now: arrived), 120, accuracy: 0.001)
+        XCTAssertEqual(store.cooldownTimeLeft(now: arrived.addingTimeInterval(45)), 75, accuracy: 0.001)
+        XCTAssertEqual(store.cooldownTimeLeft(now: arrived.addingTimeInterval(500)), 0)
+        XCTAssertEqual(store.latestAt, arrived)
+    }
 }

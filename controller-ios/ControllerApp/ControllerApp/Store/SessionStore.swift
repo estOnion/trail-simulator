@@ -8,6 +8,8 @@ final class SessionStore: ObservableObject {
     enum PinStage: Equatable { case origin, destination, ready }
 
     @Published private(set) var latest: StatusSnapshot? = nil
+    /// When the latest snapshot arrived (IOS-14): the cooldown counts down from it.
+    @Published private(set) var latestAt: Date? = nil
     @Published private(set) var breadcrumb: [CLLocationCoordinate2D] = []
     @Published private(set) var currentPosition: CLLocationCoordinate2D? = nil
     @Published var origin: CLLocationCoordinate2D? = nil
@@ -64,8 +66,16 @@ final class SessionStore: ObservableObject {
         settingsUnread = false
     }
 
-    func apply(snapshot: StatusSnapshot) {
+    /// The cooldown time left, counted down from the latest snapshot's value by
+    /// the time since it arrived (IOS-14).
+    func cooldownTimeLeft(now: Date = Date()) -> TimeInterval {
+        guard let latest, let latestAt else { return 0 }
+        return max(0, latest.cooldownRemainingS - now.timeIntervalSince(latestAt))
+    }
+
+    func apply(snapshot: StatusSnapshot, at time: Date = Date()) {
         latest = snapshot
+        latestAt = time
 
         if let lat = snapshot.currentLat, let lon = snapshot.currentLon {
             let coord = CLLocationCoordinate2D(latitude: lat, longitude: lon)
