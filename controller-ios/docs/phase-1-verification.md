@@ -83,7 +83,7 @@ Needs a physical iPhone and the Mac host unless a row says Simulator. Each row e
 | # | Step | Expected | Result | Notes |
 |---|------|----------|--------|-------|
 | 6.1 | Make any request fail (stop the backend, then tap **Walk** with two pins placed) | A banner appears above the tabs with a title, message, remedy and an action button. **Got it** removes it and it does not come back until the app is closed | | |
-| 6.2 | Stop the backend and wait about 5 s, then restart it and tap **Retry now** | Banner "Backend unreachable" with **Retry now**; the pill reads `offline` and its alert names the start time, attempts, reason and URL. After the retry succeeds the banner shows "Resolved:", the pill returns to the session state, and the observatory has one `client.unreachable` incident for the outage | | |
+| 6.2 | Stop the backend and wait about 5 s, then restart it and tap **Retry now** | Banner titled with the network diagnosis (for example "The host did not answer: ...") with **Retry now**; the pill reads `offline` and its alert names the start time, attempts, reason and URL. After the retry succeeds the banner shows "Resolved:", the pill returns to the session state, and the observatory has one `client.unreachable` incident for the outage | | |
 | 6.3 | Stop the backend, force-quit the app, restart the backend, reopen the app | The outage is reported once, ended where the app was closed, and its message says so; the observatory shows it | | |
 | 6.4 | iOS Settings > TrailController > Local Network off, reopen the app, then Settings > **Test connection** | Banner and the Test connection line say iOS is blocking Local Network access, with **Open iOS Settings**; Test connection answers in place and raises no banner | | |
 | 6.5 | Turn Tailscale off on the phone while the backend URL is a Tailscale address | Wording says the URL is a Tailscale address but no VPN is active | | |
@@ -92,7 +92,7 @@ Needs a physical iPhone and the Mac host unless a row says Simulator. Each row e
 | 6.8 | After a freeze that leaves the phone held again (state `holding`), tap **Check again** on a device banner | Outcome `holding` is in the app log; the walk can be resumed or stopped | | |
 | 6.9 | Hold the device with another client, then start a walk on this phone | Banner for `addressing.device_held` with **Open admin panel**, which opens the web UI in a sheet (takeover is an operator act) | | |
 | 6.10 | Settings > **Error log**; try **Copy all**, **Share** and **Send to backend** | Newest entries first, full text selectable; sending answers "Sent as incident #N" and the observatory shows the log under "App log". Against a backend that rejects it with 422 the screen says the backend is too old | | |
-| 6.11 | Tap **Details** on a banner, then **Open in Observatory** on an entry or banner with an incident | The observatory opens in a sheet on that incident | | |
+| 6.11 | Tap **Details** on a banner, then **Open in Observatory** on a log entry or in the pill's alert for an incident | The observatory opens in a sheet on that incident | | |
 | 6.12 | Turn Location off and tap "My location"; turn Health write access off and enable step writing | Banners "Location access is off" and "Health write access is off", each with **Open iOS Settings** | | |
 | 6.13 | Point the app at a backend that refuses `/ws/live` | Pill reads `refused`; the banner gives the reason the backend returned | | |
 

@@ -44,7 +44,7 @@ gives its cause only in the close reason, but it is recorded and visible at
 | POST | `/api/resume` | — | `{ok:true}` | — |
 | POST | `/api/stop` | — | `{ok:true}` | — |
 | POST | `/api/reset` | — | `{ok:true}` | 409 |
-| POST | `/api/device/reconnect` | — | `{ok:true, outcome}` where `outcome` is `ready`, `holding` (a held session keeps its hold), `resuming` (a lost session is resuming) or `in_use` (a walk is running, nothing was done) | 404 and 409 addressing codes as above · 503 coded `device.*` (not reachable, connection lost; takes at most 20 s) |
+| POST | `/api/device/reconnect` | — | `{ok:true, outcome}` where `outcome` is `ready`, `holding` (a held session keeps its hold), `resuming` (a lost session is resuming) or `in_use` (a walk is running, nothing was done) | 400 `addressing.no_devices` and the other addressing codes (404, 409) as above · 503 coded `device.*` (not reachable, connection lost; takes at most 20 s) |
 | GET | `/api/search?q=&limit=` | limit clamped 1..20 | `{results:[{display_name, lat, lon, type}]}` | 502 |
 
 `/api/reset` releases the device back to real GPS and clears the stored last fix,
@@ -69,9 +69,9 @@ app calls.
 
 | Method | Path | Request | Success | Failure |
 |---|---|---|---|---|
-| POST | `/api/incidents` | `{sent_at, reports:[{report_id, code, message, started_at, ended_at, attempts, app_build, os_version, log?}]}` (ISO 8601 with offset, `report_id` a UUID, at most 200; `log` is an optional list of at most 500 lines, kept as the incident's app log) | `{accepted:[{report_id, id}], duplicates:[report_id]}` | 422 malformed, over 200, or a code that is not a client-failure code |
+| POST | `/api/incidents` | `{sent_at, reports:[{report_id, code, message, started_at, ended_at, attempts, app_build, os_version, log?}]}` (ISO 8601 with offset, `report_id` a UUID, at most 200; `log` is an optional list of at most 500 lines, kept as the incident's app log) | `{accepted:[{report_id, id}], duplicates:[report_id]}` | 422 malformed, over 200 reports, over 500 `log` lines in one report, or a code that is not a client-failure code |
 | GET | `/api/incidents` | filters `kind`, `code` (comma-separated, `device.*` matches a prefix), `client`, `device`, `session`, `since`, `until`, `q`, `limit` (default 100, max 500), `before` | `{incidents:[{id, kind, code, remedy, source, message, first_seen, last_seen, count, client_id, device_name, session_id}], next_before}` | 422 |
-| GET | `/api/incidents/{id}` | — | the full record; client failures add `host_during_outage` (`up`, `down`, `partly`) | 404 |
+| GET | `/api/incidents/{id}` | — | the full record; a client report's app lines are in `log`; client failures add `host_during_outage` (`up`, `down`, `partly`; null for a user report) | 404 |
 | GET | `/api/incidents/summary` | the list filters except `limit`/`before` | `{codes:[{code, remedy, incidents, occurrences, last_seen}]}` | 422 |
 | GET | `/api/incident-codes` | — | `{codes:[{code, kinds, remedy}]}` | — |
 
