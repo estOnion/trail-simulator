@@ -55,8 +55,7 @@ final class SessionActions: ObservableObject {
     func attach(notices: NoticeCenter, log: AppLog, catalogue: IncidentCatalogue) {
         onStart = { notices.forgetIncidentAcknowledgements() }
         onFailure = { e in
-            log.append("Request failed: \(e.technical.isEmpty ? e.message : e.technical)",
-                       code: e.incident?.code, incidentId: e.incident?.id)
+            log.logFailure(e)
             notices.post(Notice.failure(e, remedyFor: catalogue.remedy(for:)), userInitiated: true)
         }
     }

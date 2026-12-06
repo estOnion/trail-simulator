@@ -172,6 +172,28 @@ final class NoticeCenterTests: XCTestCase {
         XCTAssertNil(Notice.session(snapshot(error: nil, incident: nil), remedyFor: { _ in nil }))
     }
 
+    /// The backend broadcasts a cooldown refusal's reason once with no incident
+    /// reference before the `safety.cooldown` one; neither raises a banner.
+    func testTheFirstSnapshotOfACooldownRefusalRaisesNoNotice() {
+        let first = snapshot(error: "Cooldown: wait 120 s", incident: nil, cooldown: 120)
+        XCTAssertNil(Notice.session(first, remedyFor: { _ in nil }))
+        // An error with no incident and no cooldown running is still raised.
+        XCTAssertNotNil(Notice.session(snapshot(error: "device: gone", incident: nil), remedyFor: { _ in nil }))
+    }
+
+    // Rule 7: the next snapshot must not bring the replaced notice back.
+    func testTheNextSnapshotDoesNotReRaiseTheNoticeAFailedActionReplaced() {
+        let c = NoticeCenter()
+        let original = Notice(identity: "incident:1", source: .snapshot, code: "device.not_reachable", title: "T",
+                              message: "m", remedy: nil, incidentId: 1, action: .checkAgain)
+        c.applySnapshot(original)
+        let failure = Notice(identity: "incident:9", source: .request, code: "device.tunnel_down", title: "F",
+                             message: "m", remedy: nil, incidentId: 9, action: .checkAgain)
+        c.actionFinished(for: "incident:1", failure: failure)
+        c.applySnapshot(original)
+        XCTAssertEqual(c.pending.map(\.identity), ["incident:9"])
+    }
+
     func testAnErrorWithNoIncidentIsIdentifiedByItsMessage() {
         let n = Notice.session(snapshot(error: "device: gone", incident: nil), remedyFor: { _ in nil })
         XCTAssertEqual(n?.identity, "device: gone")
@@ -192,9 +214,9 @@ final class NoticeCenterTests: XCTestCase {
         XCTAssertNil(old.action)
     }
 
-    private func snapshot(error: String?, incident: IncidentRef?) -> StatusSnapshot {
+    private func snapshot(error: String?, incident: IncidentRef?, cooldown: Double = 0) -> StatusSnapshot {
         StatusSnapshot(state: .error, sessionId: nil, currentLat: nil, currentLon: nil, targetLat: nil,
                        targetLon: nil, speedKmh: 0, progressM: 0, totalM: 0, lastError: error,
-                       lastIncident: incident, cooldownRemainingS: 0, stepsSent: 0, stepCompanions: [])
+                       lastIncident: incident, cooldownRemainingS: cooldown, stepsSent: 0, stepCompanions: [])
     }
 }

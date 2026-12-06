@@ -5,6 +5,7 @@ struct SearchBar: View {
     let client: BackendClient
     @EnvironmentObject var notices: NoticeCenter
     @EnvironmentObject var catalogue: IncidentCatalogue
+    @EnvironmentObject var appLog: AppLog
     let onPick: (CLLocationCoordinate2D) -> Void
 
     @State private var query: String = ""
@@ -72,9 +73,8 @@ struct SearchBar: View {
         } catch {
             errorMessage = "Search failed"
             results = []
-            if let e = error as? BackendError {
-                notices.post(Notice.failure(e, remedyFor: catalogue.remedy(for:)), userInitiated: true)
-            }
+            let e = appLog.logFailure(error)
+            notices.post(Notice.failure(e, remedyFor: catalogue.remedy(for:)), userInitiated: true)
         }
     }
 }

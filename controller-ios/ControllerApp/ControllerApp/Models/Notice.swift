@@ -40,6 +40,9 @@ struct Notice: Identifiable, Equatable {
         guard let message = snap.lastError, !message.isEmpty else { return nil }
         let code = snap.lastIncident?.code
         if let code, ActionTable.silentInSnapshots.contains(code) { return nil }
+        // A cooldown refusal is first broadcast with its reason and no incident
+        // reference; the cooldown alert (IOS-11) already covers it.
+        if snap.lastIncident == nil && snap.cooldownRemainingS > 0 { return nil }
         let identity = snap.lastIncident.map { incidentIdentity($0.id) } ?? message
         return Notice(identity: identity, source: .snapshot, code: code,
                       title: ActionTable.title(for: code, context: .session),

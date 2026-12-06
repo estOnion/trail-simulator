@@ -85,6 +85,16 @@ final class AppLog: ObservableObject {
         return Array(lines.suffix(Self.maxEntries))
     }
 
+    /// Logs a failed request once, with the system's raw text (IOS-41), and
+    /// returns it classified. Every failure site calls this one function.
+    @discardableResult
+    func logFailure(_ error: Error) -> BackendError {
+        let e = (error as? BackendError) ?? BackendError.notSent(error.localizedDescription)
+        append("Request failed: \(e.technical.isEmpty ? e.message : e.technical)",
+               code: e.incident?.code, incidentId: e.incident?.id)
+        return e
+    }
+
     // MARK: - Sending (IOS-42)
 
     /// The whole log as one user report: a message with the number of entries

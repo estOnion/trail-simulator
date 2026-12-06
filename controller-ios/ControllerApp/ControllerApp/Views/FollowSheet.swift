@@ -5,6 +5,7 @@ struct FollowSheet: View {
     @EnvironmentObject var store: SessionStore
     @EnvironmentObject var notices: NoticeCenter
     @EnvironmentObject var catalogue: IncidentCatalogue
+    @EnvironmentObject var appLog: AppLog
     @Environment(\.dismiss) private var dismiss
 
     @State private var leaders: [BackendLeader] = []
@@ -85,7 +86,7 @@ struct FollowSheet: View {
 
     private func load() async {
         loading = true; defer { loading = false }
-        leaders = (try? await client.fetchLeaders()) ?? []
+        do { leaders = try await client.fetchLeaders() } catch { appLog.logFailure(error); leaders = [] }
     }
 
     private func startFollowing() async {
@@ -97,7 +98,7 @@ struct FollowSheet: View {
                 store.watchingLeaderId = nil
                 dismiss()
             } catch {
-                let e = (error as? BackendError) ?? BackendError.notSent(error.localizedDescription)
+                let e = appLog.logFailure(error)
                 errorText = Self.followFailureText(e, remedy: e.incident?.remedy ?? catalogue.remedy(for: e.incident?.code))
                 // The notice waits behind the sheet (IOS-37).
                 notices.post(Notice.failure(e, remedyFor: catalogue.remedy(for:)), userInitiated: true)

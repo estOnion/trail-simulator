@@ -104,4 +104,22 @@ final class AppLogTests: XCTestCase {
         XCTAssertEqual(AppLog.sendFailureText(BackendError.unanswered(URLError(.timedOut))), "Network: request timed out")
         XCTAssertEqual(AppLog.sendFailureText(BackendError(kind: .rejected(500), message: "boom")), "Server 500: boom")
     }
+
+    func testLogFailureLogsTheRawTextOnceAndClassifiesTheError() {
+        let l = log()
+        let unanswered = BackendError.unanswered(URLError(.timedOut))
+        XCTAssertEqual(l.logFailure(unanswered), unanswered)
+        XCTAssertEqual(l.entries.count, 1)
+        XCTAssertEqual(l.entries[0].text, "Request failed: \(unanswered.technical)")
+        XCTAssertFalse(unanswered.technical.isEmpty)
+        // An error that is not a BackendError is logged as not sent, with its own text.
+        let other = l.logFailure(NSError(domain: "x", code: 3, userInfo: [NSLocalizedDescriptionKey: "odd"]))
+        XCTAssertEqual(other.kind, .notSent)
+        XCTAssertEqual(l.entries[1].text, "Request failed: odd")
+        let rejected = BackendError(kind: .rejected(404), message: "nope", incident: IncidentRef(id: 4, code: "request.not_found", remedy: nil),
+                                    technical: "HTTP 404: {\"detail\":\"nope\"}")
+        l.logFailure(rejected)
+        XCTAssertEqual(l.entries[2].text, "Request failed: HTTP 404: {\"detail\":\"nope\"}")
+        XCTAssertEqual(l.entries[2].incidentId, 4)
+    }
 }

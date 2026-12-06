@@ -68,6 +68,16 @@ final class IncidentCatalogueTests: XCTestCase {
         XCTAssertEqual(f.calls, 1)
     }
 
+    /// A backend without the endpoint answers it with a rejection: asked once, not again.
+    func testARejectedFetchIsNotAskedAgain() async {
+        let f = Fetcher(.failure(BackendError(kind: .rejected(404), message: "not found")))
+        let c = IncidentCatalogue(defaults: defaults())
+        await c.refreshOnce(using: f)
+        await c.refreshOnce(using: f)
+        XCTAssertEqual(f.calls, 1)
+        XCTAssertFalse(c.needsRefresh)
+    }
+
     func testAFailedFetchMayBeTriedAgain() async {
         let f = Fetcher(.failure(BackendError.unanswered(URLError(.timedOut))))
         let c = IncidentCatalogue(defaults: defaults())

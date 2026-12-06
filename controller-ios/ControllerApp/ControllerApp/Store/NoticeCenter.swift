@@ -76,6 +76,8 @@ final class NoticeCenter: ObservableObject {
     /// acknowledged; on failure the failure's notice takes its place.
     func actionFinished(for identity: String, failure: Notice?) {
         guard let failure else { acknowledge(identity); return }
+        // Acknowledged, so the next snapshot does not raise it again behind the failure.
+        acknowledged.insert(identity)
         pending.removeAll { $0.identity == identity }
         post(failure, userInitiated: true)
     }

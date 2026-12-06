@@ -199,6 +199,7 @@ struct SettingsScreen: View {
                 config.save()
             }
         } catch {
+            appLog.logFailure(error)
             devices = []
             deviceError = "Can't load devices — check the backend URL and connection."
         }
@@ -212,7 +213,8 @@ struct SettingsScreen: View {
         defer { savingIdentity = false }
 
         // Determine which connected device this UUID should bind to.
-        let found = (try? await client.fetchDevices()) ?? []
+        var found: [BackendDevice] = []
+        do { found = try await client.fetchDevices() } catch { appLog.logFailure(error) }
         let targetUdid: String?
         if found.count == 1 {
             targetUdid = found[0].udid
@@ -279,8 +281,7 @@ struct SettingsScreen: View {
     /// A failed request the user made raises a notice (IOS-37).
     private func raise(_ error: Error) {
         guard let e = error as? BackendError else { return }
-        appLog.append("Request failed: \(e.technical.isEmpty ? e.message : e.technical)", code: e.incident?.code,
-                      incidentId: e.incident?.id)
+        appLog.logFailure(e)
         notices.post(Notice.failure(e, remedyFor: catalogue.remedy(for:)), userInitiated: true)
     }
 

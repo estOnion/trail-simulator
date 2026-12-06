@@ -136,7 +136,9 @@ struct RootView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            monitor.scenePhaseChanged(active: phase == .active)
+            // Only .background leaves the foreground; .inactive is the system
+            // overlays (Control Center, notifications) passing over the app.
+            if phase != .inactive { monitor.scenePhaseChanged(active: phase == .active) }
         }
         .onChange(of: selectedTab) { _, tab in
             if tab == .settings { store.markSettingsSeen() }
@@ -221,10 +223,13 @@ struct RootView: View {
             if succeeded {
                 notices.actionFinished(for: notice.identity, failure: nil)
             } else if let failure {
-                notices.actionFinished(for: notice.identity,
-                                       failure: Notice.failure(failure, remedyFor: catalogue.remedy(for:)))
-                appLog.append("Request failed: \(failure.technical.isEmpty ? failure.message : failure.technical)",
-                              code: failure.incident?.code, incidentId: failure.incident?.id)
+                appLog.logFailure(failure)
+                // A cooldown refusal shows the cooldown alert (IOS-11), not a notice,
+                // and the notice that offered the action stays.
+                if failure.cooldown == nil {
+                    notices.actionFinished(for: notice.identity,
+                                           failure: Notice.failure(failure, remedyFor: catalogue.remedy(for:)))
+                }
             }
         }
     }

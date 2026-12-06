@@ -46,7 +46,8 @@ final class IncidentCatalogue: ObservableObject {
     var needsRefresh: Bool { !fetchedThisLaunch }
 
     /// Fetches the catalogue once per launch, the first time it can. A failed
-    /// fetch changes nothing and may be tried again.
+    /// fetch changes nothing; it may be tried again only when it got no answer,
+    /// so a backend without the endpoint is asked once.
     func refreshOnce(using fetcher: IncidentCodeFetching) async {
         guard !fetchedThisLaunch else { return }
         fetchedThisLaunch = true
@@ -54,6 +55,8 @@ final class IncidentCatalogue: ObservableObject {
             let list = try await fetcher.fetchIncidentCodes()
             entries = Dictionary(list.map { ($0.code, $0) }, uniquingKeysWith: { a, _ in a })
             if let data = try? JSONEncoder().encode(list) { defaults.set(data, forKey: Self.key) }
+        } catch let e as BackendError {
+            if e.urlErrorCode != nil || e.kind == .notSent { fetchedThisLaunch = false }
         } catch {
             fetchedThisLaunch = false
         }
