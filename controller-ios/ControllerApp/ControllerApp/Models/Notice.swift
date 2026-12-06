@@ -49,3 +49,54 @@ struct Notice: Identifiable, Equatable {
                       action: ActionTable.action(for: code))
     }
 }
+
+// MARK: - App-local problems (IOS-29, STP-30)
+
+/// A problem only the phone can see: location, the steps stream, HealthKit.
+enum LocalProblem: String, Equatable {
+    case locationDenied = "local.location_denied"
+    case stepsStream = "local.steps_stream"
+    case healthUnavailable = "local.healthkit_unavailable"
+    case healthDenied = "local.healthkit_denied"
+    case healthWriteFailed = "local.healthkit_write_failed"
+
+    var title: String {
+        switch self {
+        case .locationDenied: return "Location access is off"
+        case .stepsStream: return "The steps stream dropped"
+        case .healthUnavailable: return "Health data is unavailable"
+        case .healthDenied: return "Health write access is off"
+        case .healthWriteFailed: return "Writing steps to Health failed"
+        }
+    }
+
+    var action: NoticeAction? {
+        switch self {
+        case .locationDenied, .healthDenied: return .openIOSSettings
+        case .stepsStream: return .reconnectSteps
+        case .healthUnavailable, .healthWriteFailed: return nil
+        }
+    }
+
+    /// The default message; `detail` is the system's text when there is one.
+    func message(detail: String? = nil) -> String {
+        switch self {
+        case .locationDenied:
+            return "Location is used only to centre the map on you. Allow it in the iOS Settings if you want that."
+        case .stepsStream:
+            return "The connection that carries steps to this phone ended on its own." + (detail.map { " (\($0))" } ?? "")
+        case .healthUnavailable:
+            return "Health data is not available on this device."
+        case .healthDenied:
+            return "TrailCompanion may not write steps to Health. Turn it on in Settings > Health > Data Access & Devices > TrailCompanion."
+        case .healthWriteFailed:
+            return "Saving steps to Health failed" + (detail.map { ": \($0)" } ?? ".")
+        }
+    }
+
+    /// The notice for it; its identity is the local code.
+    func notice(detail: String? = nil) -> Notice {
+        Notice(identity: rawValue, source: .appLocal, code: rawValue, title: title,
+               message: message(detail: detail), remedy: nil, incidentId: nil, action: action)
+    }
+}

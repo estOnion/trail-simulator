@@ -5,6 +5,10 @@ struct SettingsScreen: View {
     let client: BackendClient
     @EnvironmentObject var store: SessionStore
     @EnvironmentObject var appLog: AppLog
+    @EnvironmentObject var notices: NoticeCenter
+    @EnvironmentObject var catalogue: IncidentCatalogue
+    @State private var path = NWPathWatcher()
+    @State private var probeDiagnosis: Diagnosis? = nil
     @State private var showLog = false
     @State private var urlText: String = ""
     @State private var saving: Bool = false
@@ -59,6 +63,12 @@ struct SettingsScreen: View {
                             .font(.caption)
                             .foregroundStyle(m.isError ? .red : .secondary)
                             .textSelection(.enabled)
+                        if m.isError, probeDiagnosis?.action == .openIOSSettings {
+                            Button("Open iOS Settings") {
+                                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                            }
+                            .font(.caption)
+                        }
                     }
                 }
 
@@ -224,8 +234,10 @@ struct SettingsScreen: View {
             // 409 covers both "that UUID is taken" and "that device is already
             // controlled by another phone" — surface the backend's reason.
             identityError = e.message
+            raise(e)
         } catch {
             identityError = "Couldn't validate UUID — check the backend connection."
+            raise(error)
         }
     }
 
@@ -260,7 +272,16 @@ struct SettingsScreen: View {
         } catch {
             store.isConnected = false
             probeMessage = .failure("Can't reach backend — still disconnected")
+            raise(error)
         }
+    }
+
+    /// A failed request the user made raises a notice (IOS-37).
+    private func raise(_ error: Error) {
+        guard let e = error as? BackendError else { return }
+        appLog.append("Request failed: \(e.technical.isEmpty ? e.message : e.technical)", code: e.incident?.code,
+                      incidentId: e.incident?.id)
+        notices.post(Notice.failure(e, remedyFor: catalogue.remedy(for:)), userInitiated: true)
     }
 
     private func probe() async {
@@ -268,7 +289,7 @@ struct SettingsScreen: View {
             probeMessage = .failure("Invalid URL")
             return
         }
-        saving = true; defer { saving = false }
+        saving = true; probeDiagnosis = nil; defer { saving = false }
         // Probe with the same identity the live connection will use, so a
         // binding problem shows up here instead of only after "Connect".
         let tester = BackendClient(baseURL: url, deviceName: config.deviceName, clientId: config.clientId)
@@ -277,18 +298,14 @@ struct SettingsScreen: View {
             probeMessage = .ok("OK — state: \(snap.state.rawValue)")
             await loadDevices()
         } catch let e as BackendError {
-            switch e.kind {
-            case .rejected(let code):
-                // The backend answered, so the network is fine; the detail says
-                // which device/identity scenario it rejected.
-                probeMessage = .failure("Backend reachable but rejected the request (HTTP \(code)): \(e.message)")
-            case .unanswered:
-                probeMessage = .failure("Can't reach backend — \(e.message)")
-            case .undecodable:
-                probeMessage = .failure("Backend answered, but the app cannot read it; the app and backend versions probably differ")
-            case .notSent:
-                probeMessage = .failure("Connection failed")
+            // Test connection answers in place; it raises no notice (IOS-21).
+            probeDiagnosis = nil
+            if let code = e.urlErrorCode {
+                probeDiagnosis = NetworkDiagnosis.diagnose(
+                    errorCode: code, path: path.summary,
+                    host: NetworkDiagnosis.hostKind(of: url.host ?? ""), isSimulator: ConnectionMonitor.runningInSimulator)
             }
+            probeMessage = .failure(NetworkDiagnosis.probeText(e, diagnosis: probeDiagnosis))
         } catch {
             probeMessage = .failure("Connection failed")
         }

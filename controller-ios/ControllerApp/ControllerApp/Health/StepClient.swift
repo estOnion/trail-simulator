@@ -6,6 +6,8 @@ import UIKit
 final class StepClient: ObservableObject {
     @Published var connected = false
     @Published var lastError: String?
+    /// Set when the stream drops on its own, never when the app closed it (STP-30).
+    @Published var streamDropped: String?
 
     private var task: URLSessionWebSocketTask?
     private var onEvent: ((StepEvent) -> Void)?
@@ -30,6 +32,7 @@ final class StepClient: ObservableObject {
             return
         }
         self.onEvent = onEvent
+        streamDropped = nil
         task?.cancel(with: .normalClosure, reason: nil)
         task = session.webSocketTask(with: url)
         task?.resume()
@@ -56,12 +59,16 @@ final class StepClient: ObservableObject {
     }
 
     private func receive() {
+        let current = task
         task?.receive { [weak self] result in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 switch result {
                 case .failure(let error):
+                    // A socket the app closed itself fails its pending receive: not an error.
+                    guard self.task === current else { return }
                     self.lastError = error.localizedDescription
+                    self.streamDropped = error.localizedDescription
                     self.connected = false
                 case .success(let msg):
                     if case .string(let text) = msg, let data = text.data(using: .utf8),

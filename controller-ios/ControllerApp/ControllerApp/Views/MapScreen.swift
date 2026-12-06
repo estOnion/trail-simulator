@@ -4,6 +4,7 @@ import CoreLocation
 
 struct MapScreen: View {
     @EnvironmentObject var store: SessionStore
+    @EnvironmentObject var notices: NoticeCenter
     @StateObject private var locator = LocationAuth()
     @State private var camera: MapCameraPosition = .region(
         MKCoordinateRegion(
@@ -70,6 +71,9 @@ struct MapScreen: View {
 
                         Button {
                             locator.requestAuthorizationAndFix()
+                            if locator.isDenied {
+                                notices.post(LocalProblem.locationDenied.notice(), userInitiated: true)
+                            }
                         } label: {
                             Label("My location", systemImage: "location.fill")
                                 .labelStyle(.iconOnly)

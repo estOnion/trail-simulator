@@ -3,6 +3,8 @@ import SwiftUI
 struct FollowSheet: View {
     let client: BackendClient
     @EnvironmentObject var store: SessionStore
+    @EnvironmentObject var notices: NoticeCenter
+    @EnvironmentObject var catalogue: IncidentCatalogue
     @Environment(\.dismiss) private var dismiss
 
     @State private var leaders: [BackendLeader] = []
@@ -73,6 +75,14 @@ struct FollowSheet: View {
         }
     }
 
+    /// "Couldn't start GPS follow: <the backend's detail>", or the reason in
+    /// words when the request went unanswered, then the remedy (IOS-27).
+    static func followFailureText(_ e: BackendError, remedy: String?) -> String {
+        var text = "Couldn't start GPS follow: \(e.message)"
+        if let remedy, !remedy.isEmpty { text += "\n" + remedy }
+        return text
+    }
+
     private func load() async {
         loading = true; defer { loading = false }
         leaders = (try? await client.fetchLeaders()) ?? []
@@ -87,7 +97,10 @@ struct FollowSheet: View {
                 store.watchingLeaderId = nil
                 dismiss()
             } catch {
-                errorText = "Couldn't start GPS follow — check the leader UUID."
+                let e = (error as? BackendError) ?? BackendError.notSent(error.localizedDescription)
+                errorText = Self.followFailureText(e, remedy: e.incident?.remedy ?? catalogue.remedy(for: e.incident?.code))
+                // The notice waits behind the sheet (IOS-37).
+                notices.post(Notice.failure(e, remedyFor: catalogue.remedy(for:)), userInitiated: true)
             }
         } else {
             store.watchingLeaderId = leaderId

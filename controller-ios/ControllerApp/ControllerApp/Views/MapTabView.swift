@@ -4,6 +4,7 @@ struct MapTabView: View {
     @EnvironmentObject var store: SessionStore
     @EnvironmentObject var monitor: ConnectionMonitor
     @EnvironmentObject var catalogue: IncidentCatalogue
+    @EnvironmentObject var notices: NoticeCenter
     let client: BackendClient
     let backendURL: URL
     @ObservedObject var actions: SessionActions
@@ -103,7 +104,9 @@ struct MapTabView: View {
         if store.watchingLeaderId != nil {
             store.watchingLeaderId = nil
         } else {
-            try? await client.unfollow()
+            do { try await client.unfollow() } catch let e as BackendError {
+                notices.post(Notice.failure(e, remedyFor: catalogue.remedy(for:)), userInitiated: true)
+            } catch {}
         }
     }
 }

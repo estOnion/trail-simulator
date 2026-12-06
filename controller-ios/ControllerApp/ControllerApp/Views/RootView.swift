@@ -85,6 +85,18 @@ struct RootView: View {
             }
         }
         .environmentObject(appLog)
+        .environmentObject(notices)
+        .environmentObject(catalogue)
+        .onReceive(health.client.$streamDropped) { detail in
+            if let detail {
+                notices.post(LocalProblem.stepsStream.notice(detail: detail), userInitiated: false)
+            }
+        }
+        .onReceive(health.writer.$problem) { problem in
+            if let problem {
+                notices.post(problem.notice(detail: health.writer.lastError), userInitiated: false)
+            }
+        }
         .task {
             // Every request of the main client tells the monitor whether the
             // backend answered (IOS-34). Test connection uses its own client.

@@ -30,6 +30,13 @@ final class LocationAuth: NSObject, ObservableObject {
         }
     }
 
+    /// Whether the user has switched location off for the app (IOS-29).
+    static func isDenied(_ status: CLAuthorizationStatus) -> Bool {
+        status == .denied || status == .restricted
+    }
+
+    var isDenied: Bool { Self.isDenied(manager.authorizationStatus) }
+
     private func refreshAuth() {
         let s = manager.authorizationStatus
         authorized = (s == .authorizedAlways || s == .authorizedWhenInUse)
