@@ -367,6 +367,16 @@ filters for time, kind, code (`device.*` matches a prefix), client, device,
 session and message text, a view grouped by code, and refreshes itself every
 few seconds. The filter lives in the address, so a view can be bookmarked.
 
+Client failures now arrive from the TrailController app: it records each outage
+(backend unreachable, live stream dropped, a request that timed out, an answer it
+could not read) and sends one report per outage to the next backend it reaches,
+even when that outage ended with the app closed. From the app's **Settings > Error
+log** a user can also send the whole app log as a **user report**
+(`client.user_report`); the observatory shows it under "App log". If the app finds
+the phone unreachable from the host, its **Check again** action calls
+`POST /api/device/reconnect`, which looks for the device again and rebuilds the
+connection to it (not the tunnel: restarting `tunneld` stays a manual step).
+
 Status snapshots and rejected-request bodies carry a reference to the incident
 (`last_incident`, `incident`: `{id, code, remedy}`). Incidents are kept for 30
 days. The host also records when the backend was running, so a client's outage
