@@ -29,9 +29,18 @@ enum AttemptOutcome: Equatable, Sendable {
     case unanswered(Int)            // no HTTP answer; the URLError code
 }
 
-actor BackendClient {
+/// One row of the backend's incident code catalogue (API-38).
+struct CatalogueEntry: Codable, Equatable, Sendable {
+    let code: String
+    let kinds: [String]
+    let remedy: String?
+}
+
+actor BackendClient: ReportUploading, IncidentCodeFetching {
     /// A request with no answer after this many seconds is given up (IOS-33).
     static let requestTimeout: TimeInterval = 15
+    /// The device check gets longer: the backend rebuilds a connection (IOS-40).
+    static let deviceCheckTimeout: TimeInterval = 30
     private var baseURL: URL
     private var deviceName: String?
     private var clientId: String?
@@ -72,6 +81,15 @@ actor BackendClient {
 
     func fetchStatus() async throws -> StatusSnapshot {
         try await getJSON("/api/status", as: StatusSnapshot.self)
+    }
+
+    /// A status request that speaks as `clientId`, used to learn why the live
+    /// stream's handshake was refused (IOS-13, ADR-0055).
+    func fetchStatus(asClientId id: String) async throws -> StatusSnapshot {
+        var req = URLRequest(url: url("/api/status"))
+        applyDeviceHeader(&req)
+        req.setValue(id, forHTTPHeaderField: "X-Client-Id")
+        return try await perform(req) { try self.decoder.decode(StatusSnapshot.self, from: $0) }
     }
 
     @discardableResult
@@ -119,6 +137,47 @@ actor BackendClient {
         _ = try await postJSON("/api/unfollow", body: UnfollowBody(clientId: mine), decode: Ok.self)
     }
 
+    /// The incident code catalogue (API-38).
+    func fetchIncidentCodes() async throws -> [CatalogueEntry] {
+        try await getJSON("/api/incident-codes", as: CodesResponse.self).codes
+    }
+
+    /// Uploads client failure reports (API-34) as `clientId`, one batch.
+    func uploadReports(_ reports: [ClientReport], clientId: String, sentAt: Date) async throws -> UploadResult {
+        try await postReports(reports, clientId: clientId, sentAt: sentAt)
+    }
+
+    /// Sends one user report alone in its own request, as this client (IOS-42).
+    /// Returns the incident number the backend stored it under.
+    func sendUserReport(_ report: ClientReport) async throws -> Int {
+        let result = try await postReports([report], clientId: clientId, sentAt: Date())
+        guard let id = result.accepted.first?.id else {
+            throw BackendError.undecodable("report was not accepted: \(result)")
+        }
+        return id
+    }
+
+    /// Asks the backend to look for this phone again and rebuild its
+    /// connection to it (IOS-40, API-39). A backend without the endpoint
+    /// answers 404; then the device list (which refreshes its registry) and
+    /// the status stand in. Returns the outcome text.
+    func reconnectDevice() async throws -> String {
+        var req = URLRequest(url: url("/api/device/reconnect"))
+        req.httpMethod = "POST"
+        applyDeviceHeader(&req)
+        do {
+            return try await perform(req, timeout: Self.deviceCheckTimeout) {
+                try self.decoder.decode(ReconnectResponse.self, from: $0).outcome
+            }
+        } catch let e as BackendError where e.status == 404
+            && (e.incident == nil || e.incident?.code == "request.not_found") {
+            // The endpoint is missing (an older backend), not a device lookup that failed.
+            _ = try await fetchDevices()
+            _ = try await fetchStatus()
+            return "checked the device list and status (older backend)"
+        }
+    }
+
     func search(query: String, limit: Int = 8) async throws -> [SearchResult] {
         var comps = URLComponents(url: baseURL.appendingPathComponent("api/search"), resolvingAgainstBaseURL: false)!
         comps.queryItems = [
@@ -142,6 +201,21 @@ actor BackendClient {
     private struct UnfollowBody: Encodable { let clientId: String
         enum CodingKeys: String, CodingKey { case clientId = "client_id" } }
     private struct LeadersResponse: Decodable { let clients: [BackendLeader] }
+    private struct CodesResponse: Decodable { let codes: [CatalogueEntry] }
+    private struct ReconnectResponse: Decodable { let ok: Bool; let outcome: String }
+    private struct ReportBatch: Encodable {
+        let sentAt: Date; let reports: [ClientReport]
+        enum CodingKeys: String, CodingKey { case sentAt = "sent_at"; case reports }
+    }
+
+    private func postReports(_ reports: [ClientReport], clientId id: String?, sentAt: Date) async throws -> UploadResult {
+        var req = URLRequest(url: url("/api/incidents"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try ClientReport.makeEncoder().encode(ReportBatch(sentAt: sentAt, reports: reports))
+        if let id { req.setValue(id, forHTTPHeaderField: "X-Client-Id") }
+        return try await perform(req) { try self.decoder.decode(UploadResult.self, from: $0) }
+    }
 
     private func applyDeviceHeader(_ req: inout URLRequest) {
         if let clientId {

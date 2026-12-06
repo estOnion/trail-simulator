@@ -215,4 +215,166 @@ final class BackendClientTests: XCTestCase {
         _ = await failure { _ = try await client.fetchStatus() }          // refused, still an answer
         XCTAssertEqual(box.seen, [.answered(readable: false), .unanswered(URLError.timedOut.rawValue), .answered(readable: true)])
     }
+
+    // MARK: - Device check, reports and catalogue (IOS-40, IOS-35, IOS-42, IOS-36)
+
+    private func response(_ req: URLRequest, _ status: Int, _ body: String) -> (HTTPURLResponse, Data) {
+        (HTTPURLResponse(url: req.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+    }
+
+    func testReconnectDevicePostsToTheEndpoint() async throws {
+        var seen: URLRequest?
+        let client = makeClient { req in
+            seen = req
+            return self.response(req, 200, #"{"ok":true,"outcome":"holding"}"#)
+        }
+        await client.updateClientId("Jack")
+        let outcome = try await client.reconnectDevice()
+        XCTAssertEqual(outcome, "holding")
+        XCTAssertEqual(seen?.url?.path, "/api/device/reconnect")
+        XCTAssertEqual(seen?.httpMethod, "POST")
+        XCTAssertEqual(seen?.value(forHTTPHeaderField: "X-Client-Id"), "Jack")
+        XCTAssertEqual(seen?.timeoutInterval, 30)
+    }
+
+    func testReconnectDeviceFallsBackOnAnOlderBackend() async throws {
+        var paths: [String] = []
+        let client = makeClient { req in
+            paths.append(req.url!.path)
+            switch req.url!.path {
+            case "/api/device/reconnect": return self.response(req, 404, #"{"detail":"Not Found"}"#)
+            case "/api/devices": return self.response(req, 200, #"{"devices":[]}"#)
+            default: return self.response(req, 200, #"{"state":"idle","session_id":null,"current_lat":null,"current_lon":null,"target_lat":null,"target_lon":null,"speed_kmh":0,"progress_m":0,"total_m":0,"last_error":null,"cooldown_remaining_s":0,"steps_sent":0,"step_companions":[]}"#)
+            }
+        }
+        _ = try await client.reconnectDevice()
+        XCTAssertEqual(paths, ["/api/device/reconnect", "/api/devices", "/api/status"])
+    }
+
+    func testReconnectDeviceFallsBackWhenTheBackendRecordedANotFound() async throws {
+        var paths: [String] = []
+        let client = makeClient { req in
+            paths.append(req.url!.path)
+            if req.url!.path == "/api/device/reconnect" {
+                return self.response(req, 404, #"{"detail":"Not Found","incident":{"id":3,"code":"request.not_found","remedy":null}}"#)
+            }
+            if req.url!.path == "/api/devices" { return self.response(req, 200, #"{"devices":[]}"#) }
+            return self.response(req, 200, #"{"state":"idle","session_id":null,"current_lat":null,"current_lon":null,"target_lat":null,"target_lon":null,"speed_kmh":0,"progress_m":0,"total_m":0,"last_error":null,"cooldown_remaining_s":0,"steps_sent":0,"step_companions":[]}"#)
+        }
+        _ = try await client.reconnectDevice()
+        XCTAssertEqual(paths.count, 3)
+    }
+
+    func testAnAddressingNotFoundIsNotTheMissingEndpoint() async {
+        let client = makeClient { req in
+            self.response(req, 404, #"{"detail":"No backend device registered","incident":{"id":4,"code":"addressing.unknown_device","remedy":null}}"#)
+        }
+        let e = await failure { _ = try await client.reconnectDevice() }
+        XCTAssertEqual(e?.incident?.code, "addressing.unknown_device")
+    }
+
+    func testReconnectDeviceRejectionCarriesTheDeviceCode() async {
+        let client = makeClient { req in
+            self.response(req, 503, #"{"detail":"device: tunneld is not running","incident":{"id":9,"code":"device.tunnel_down","remedy":"Start the tunnel."}}"#)
+        }
+        let e = await failure { _ = try await client.reconnectDevice() }
+        XCTAssertEqual(e?.kind, .rejected(503))
+        XCTAssertEqual(e?.incident?.code, "device.tunnel_down")
+        XCTAssertEqual(e?.message, "device: tunneld is not running")
+    }
+
+    private func sampleReport(log: [String]? = nil, code: String = "client.unreachable") -> ClientReport {
+        ClientReport(reportId: "11111111-1111-4111-8111-111111111111", code: code, message: "m",
+                     startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                     endedAt: Date(timeIntervalSince1970: 1_700_000_060),
+                     attempts: 2, appBuild: "7", osVersion: "iOS 26", log: log)
+    }
+
+    func testUploadReportsBodyAndHeader() async throws {
+        var seen: URLRequest?
+        var body: [String: Any] = [:]
+        let client = makeClient { req in
+            seen = req
+            body = (try? JSONSerialization.jsonObject(with: req.bodyData)) as? [String: Any] ?? [:]
+            return self.response(req, 200, #"{"accepted":[{"report_id":"11111111-1111-4111-8111-111111111111","id":4}],"duplicates":[]}"#)
+        }
+        await client.updateClientId("Current")
+        await client.updateDeviceName("Some iPhone")
+        let result = try await client.uploadReports([sampleReport()], clientId: "Old", sentAt: Date(timeIntervalSince1970: 1_700_000_100))
+        XCTAssertEqual(result.accepted.first?.id, 4)
+        XCTAssertEqual(seen?.url?.path, "/api/incidents")
+        XCTAssertEqual(seen?.value(forHTTPHeaderField: "X-Client-Id"), "Old")
+        XCTAssertEqual(body["sent_at"] as? String, "2023-11-14T22:15:00Z")
+        let reports = body["reports"] as? [[String: Any]]
+        XCTAssertEqual(reports?.count, 1)
+        XCTAssertEqual(reports?[0]["report_id"] as? String, "11111111-1111-4111-8111-111111111111")
+        XCTAssertEqual(reports?[0]["started_at"] as? String, "2023-11-14T22:13:20Z")
+        XCTAssertEqual(reports?[0]["attempts"] as? Int, 2)
+        XCTAssertEqual(reports?[0]["app_build"] as? String, "7")
+        XCTAssertNil(reports?[0]["log"])
+    }
+
+    func testUserReportIsSentAloneWithItsLog() async throws {
+        var body: [String: Any] = [:]
+        var calls = 0
+        let client = makeClient { req in
+            calls += 1
+            body = (try? JSONSerialization.jsonObject(with: req.bodyData)) as? [String: Any] ?? [:]
+            return self.response(req, 200, #"{"accepted":[{"report_id":"11111111-1111-4111-8111-111111111111","id":41}],"duplicates":[]}"#)
+        }
+        let id = try await client.sendUserReport(sampleReport(log: ["a", "b"], code: "client.user_report"))
+        XCTAssertEqual(id, 41)
+        XCTAssertEqual(calls, 1)
+        let reports = body["reports"] as? [[String: Any]]
+        XCTAssertEqual(reports?.count, 1)
+        XCTAssertEqual(reports?[0]["code"] as? String, "client.user_report")
+        XCTAssertEqual(reports?[0]["log"] as? [String], ["a", "b"])
+    }
+
+    func testUserReport422MeansAnOlderBackend() async {
+        let client = makeClient { req in
+            self.response(req, 422, #"{"detail":[{"loc":["body","reports",0,"log"],"msg":"extra"}]}"#)
+        }
+        let e = await failure { _ = try await client.sendUserReport(self.sampleReport(log: ["a"], code: "client.user_report")) }
+        XCTAssertEqual(e?.status, 422)
+    }
+
+    func testFetchIncidentCodesDecodesTheCatalogue() async throws {
+        let client = makeClient { req in
+            XCTAssertEqual(req.url?.path, "/api/incident-codes")
+            return self.response(req, 200, #"{"codes":[{"code":"route.no_route","kinds":["fault","rejection"],"remedy":"Move the pins."},{"code":"unexpected","kinds":["fault"],"remedy":null}]}"#)
+        }
+        let codes = try await client.fetchIncidentCodes()
+        XCTAssertEqual(codes.map(\.code), ["route.no_route", "unexpected"])
+        XCTAssertNil(codes[1].remedy)
+    }
+
+    func testStatusAsAnotherClientIdSpeaksAsIt() async throws {
+        var seen: URLRequest?
+        let client = makeClient { req in
+            seen = req
+            return self.response(req, 403, #"{"detail":"no device"}"#)
+        }
+        await client.updateClientId("Mine")
+        _ = await failure { _ = try await client.fetchStatus(asClientId: "Leader") }
+        XCTAssertEqual(seen?.value(forHTTPHeaderField: "X-Client-Id"), "Leader")
+    }
+}
+
+private extension URLRequest {
+    /// The body, whether it was set directly or streamed by URLSession.
+    var bodyData: Data {
+        if let httpBody { return httpBody }
+        guard let stream = httpBodyStream else { return Data() }
+        stream.open(); defer { stream.close() }
+        var data = Data()
+        let buf = UnsafeMutablePointer<UInt8>.allocate(capacity: 4096)
+        defer { buf.deallocate() }
+        while stream.hasBytesAvailable {
+            let n = stream.read(buf, maxLength: 4096)
+            if n <= 0 { break }
+            data.append(buf, count: n)
+        }
+        return data
+    }
 }
