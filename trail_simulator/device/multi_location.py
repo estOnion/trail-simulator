@@ -39,6 +39,17 @@ class MultiLocationClient:
         if all(isinstance(r, Exception) for r in results):
             raise results[0]
 
+    async def rebuild(self) -> None:
+        results = await asyncio.gather(
+            *(c.rebuild() for c in self._clients),
+            return_exceptions=True,
+        )
+        for udid, res in zip(self._udids, results):
+            if isinstance(res, Exception):
+                log.warning("device %s rebuild failed: %s", udid, res)
+        if all(isinstance(r, Exception) for r in results):
+            raise results[0]
+
     async def set(self, lat: float, lon: float) -> None:
         results = await asyncio.gather(
             *(c.set(lat, lon) for c in self._clients),

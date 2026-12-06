@@ -71,6 +71,9 @@ class AndroidLocationClient:
         await self._su(f"cmd location providers enable-test-provider {PROVIDER}")
         log.info("android test provider %r enabled on %s", PROVIDER, self._serial)
 
+    async def rebuild(self) -> None:
+        await self.open()  # open() already drops the stale provider first
+
     async def reachable(self) -> bool:
         try:
             out = await self._adb("get-state")

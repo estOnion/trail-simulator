@@ -123,3 +123,13 @@ async def test_adb_maps_nonzero_exit_to_device_unavailable(monkeypatch):
     with pytest.raises(DeviceUnavailable) as ei:
         await client._adb("get-state")
     assert ei.value.code == "device.adb"
+
+
+@pytest.mark.asyncio
+async def test_rebuild_reopens_the_test_provider():
+    client = AndroidLocationClient("SERIAL")
+    calls = _recorder(client)
+    await client.rebuild()
+    joined = " ; ".join(c[-1] for c in calls)
+    assert "remove-test-provider gps" in joined
+    assert joined.index("add-test-provider") < joined.index("enable-test-provider")

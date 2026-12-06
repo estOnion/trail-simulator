@@ -56,6 +56,9 @@ class _StubLocation(LocationClient):
     async def clear(self) -> None:
         log.info("[stub] device clear()")
 
+    async def rebuild(self) -> None:
+        log.info("[stub] device rebuild()")
+
 
 def _make_device_factory(android_serials: set[str]):
     """Dispatch each opaque device key to the right adapter: ADB serials in

@@ -42,6 +42,22 @@ class LocationClient:
                 return
             await self._connect()
 
+    async def rebuild(self) -> None:
+        """Discard the DVT session (without telling the phone to stop simulating)
+        and open a fresh one (DEV-49). Raises DeviceUnavailable carrying the code
+        of what is in the way, or ``device.connection_lost`` for anything else."""
+        async with self._lock:
+            await self._discard_connection()
+            try:
+                await self._connect()
+            except DeviceUnavailable:
+                raise
+            except Exception as e:  # noqa: BLE001
+                raise DeviceUnavailable(
+                    f"could not open a session to the iPhone: {e}",
+                    code="device.connection_lost",
+                ) from e
+
     async def reachable(self) -> bool:
         """Whether the iOS device tunnel is up. Used by auto-resume polling."""
         from .tunneld import tunneld_reachable

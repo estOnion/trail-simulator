@@ -212,3 +212,55 @@ async def test_reliability_logged_every_60_with_rate(monkeypatch, caplog):
 
     msgs = [r.getMessage() for r in caplog.records]
     assert any("location.set reliability: 59/60 ok (98.33%)" in m for m in msgs)
+
+
+# ---- rebuild (DEV-49) --------------------------------------------------------
+@pytest.mark.asyncio
+async def test_rebuild_discards_then_connects(monkeypatch):
+    client = LocationClient()
+    order: list[str] = []
+    client._loc = object()  # an open (possibly dead) session
+
+    async def fake_discard():
+        order.append("discard")
+        client._loc = None
+
+    async def fake_connect():
+        order.append("connect")
+        client._loc = object()
+
+    monkeypatch.setattr(client, "_discard_connection", fake_discard)
+    monkeypatch.setattr(client, "_connect", fake_connect)
+
+    await client.rebuild()
+
+    assert order == ["discard", "connect"]
+    assert client._loc is not None
+
+
+@pytest.mark.asyncio
+async def test_rebuild_reports_tunnel_down_with_its_code(monkeypatch):
+    client = LocationClient()
+
+    async def fake_connect():
+        raise DeviceUnavailable("tunnel", code="device.tunnel_down")
+
+    monkeypatch.setattr(client, "_connect", fake_connect)
+
+    with pytest.raises(DeviceUnavailable) as ei:
+        await client.rebuild()
+    assert ei.value.code == "device.tunnel_down"
+
+
+@pytest.mark.asyncio
+async def test_rebuild_wraps_other_failures_as_connection_lost(monkeypatch):
+    client = LocationClient()
+
+    async def fake_connect():
+        raise OSError(49, "Can't assign requested address")
+
+    monkeypatch.setattr(client, "_connect", fake_connect)
+
+    with pytest.raises(DeviceUnavailable) as ei:
+        await client.rebuild()
+    assert ei.value.code == "device.connection_lost"

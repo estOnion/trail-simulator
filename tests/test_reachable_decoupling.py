@@ -82,3 +82,28 @@ async def test_multilocation_reachable_is_any():
     assert await m.reachable() is True
     m._clients = [_C(False), _C(False)]
     assert await m.reachable() is False
+
+
+@pytest.mark.asyncio
+async def test_multilocation_rebuild_fails_only_if_all_fail():
+    from trail_simulator.device.injector import DeviceUnavailable
+
+    class _C:
+        def __init__(self, fail):
+            self.fail = fail
+            self.rebuilt = 0
+
+        async def rebuild(self):
+            self.rebuilt += 1
+            if self.fail:
+                raise DeviceUnavailable("gone", code="device.not_reachable")
+
+    m = MultiLocationClient(["A", "B"])
+    m._clients = [_C(True), _C(False)]
+    await m.rebuild()                       # one phone is enough
+    assert [c.rebuilt for c in m._clients] == [1, 1]
+
+    m._clients = [_C(True), _C(True)]
+    with pytest.raises(DeviceUnavailable) as ei:
+        await m.rebuild()
+    assert ei.value.code == "device.not_reachable"
