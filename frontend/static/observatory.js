@@ -282,6 +282,7 @@
     const req = d.request;
     const sess = d.session;
     const cf = d.client_failure;
+    const userReport = d.code === 'client.user_report';
     box.replaceChildren(h('div', { class: 'detail-body' },
       h('div', { class: 'actions' },
         h('button', { type: 'button', text: 'Close', onclick: closeIncident }),
@@ -296,7 +297,7 @@
       d.remedy
         ? h('div', { class: 'remedy' }, h('strong', { text: 'Remedy: ' }), d.remedy)
         : h('div', { class: 'remedy none', text: 'No remedy for this code: read the traceback below.' }),
-      cf ? h('div', { class: 'explain' }, EXPLAIN[d.host_during_outage] || '') : null,
+      cf && !userReport ? h('div', { class: 'explain' }, EXPLAIN[d.host_during_outage] || '') : null,
       h('h3', { text: 'Message' }),
       h('div', { class: 'message', text: d.message }),
       h('h3', { text: 'Record' }),
@@ -322,10 +323,10 @@
         row('Loop', sess.loop == null ? null : String(sess.loop)),
         row('Last fix', sess.last_fix ? sess.last_fix.slice(0, 2).join(', ') : null),
       )] : null,
-      cf ? [h('h3', { text: 'Client failure' }), h('dl', null,
-        row('Outage start', timeEl(cf.started_at)),
-        row('Outage end', timeEl(cf.ended_at)),
-        row('Failed attempts', String(cf.attempts)),
+      cf ? [h('h3', { text: userReport ? 'User report' : 'Client failure' }), h('dl', null,
+        userReport ? null : row('Outage start', timeEl(cf.started_at)),
+        userReport ? null : row('Outage end', timeEl(cf.ended_at)),
+        userReport ? null : row('Failed attempts', String(cf.attempts)),
         row('App build', cf.app_build),
         row('OS version', cf.os_version),
         row("Phone's own times", `${cf.client_started_at} to ${cf.client_ended_at}`),
@@ -335,7 +336,7 @@
         h('h3', { text: d.exception_type ? `Exception: ${d.exception_type}` : 'Exception' }),
         d.traceback ? h('pre', { text: d.traceback }) : null,
       ] : null,
-      d.log ? [h('h3', { text: `Lead-up log (${d.log.length} lines)` }), h('pre', { text: d.log.join('\n') })] : null,
+      d.log ? [h('h3', { text: `${d.kind === 'client_failure' ? 'App log' : 'Lead-up log'} (${d.log.length} lines)` }), h('pre', { text: d.log.join('\n') })] : null,
     ));
     box.scrollTop = keepScroll;
   }
