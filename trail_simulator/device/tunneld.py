@@ -120,7 +120,7 @@ async def _open_rsd(details: dict) -> Any:
     )
     try:
         await asyncio.wait_for(rsd.connect(), CONNECT_TIMEOUT_S)
-    except Exception:
+    except BaseException:   # a failure, or the lookup being cancelled: do not leak it
         await close_rsds([rsd])
         raise
     return rsd

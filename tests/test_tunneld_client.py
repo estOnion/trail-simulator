@@ -292,6 +292,42 @@ async def test_the_first_listings_handles_are_closed_before_relisting(fake):
 
 
 @pytest.mark.asyncio
+async def test_a_lookup_cancelled_during_a_reset_closes_the_first_listings_handles(fake, monkeypatch):
+    fake.tunnels = {"A": [_good("A")], "B": [_stale("B")]}   # A connects, B is stale
+    started = asyncio.Event()
+
+    async def hang(udid):
+        started.set()
+        await asyncio.Event().wait()                    # /start-tunnel never answers
+    monkeypatch.setattr(tunneld, "start_tunnel", hang)
+    task = asyncio.create_task(location._build_service_provider(udid="B"))
+    await asyncio.wait_for(started.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert [r.udid for r in fake.opened] == ["A"] and fake.opened[0].closed
+
+
+@pytest.mark.asyncio
+async def test_a_handle_whose_connect_is_cancelled_is_closed(monkeypatch):
+    closed = []
+
+    class Rsd:
+        def __init__(self, *a, **k): pass
+        async def connect(self): await asyncio.Event().wait()
+        async def close(self): closed.append(self)
+    import pymobiledevice3.remote.remote_service_discovery as rsd_mod
+    monkeypatch.setattr(rsd_mod, "RemoteServiceDiscoveryService", Rsd)
+    task = asyncio.create_task(tunneld._open_rsd(
+        {"tunnel-address": "fd00::1", "tunnel-port": 1, "interface": "utun9"}))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert len(closed) == 1
+
+
+@pytest.mark.asyncio
 async def test_filtered_out_and_multiple_handles_are_closed(fake):
     fake.tunnels = {"A": [_good("A")], "B": [_good("B")]}
     with pytest.raises(DeviceUnavailable) as ei:

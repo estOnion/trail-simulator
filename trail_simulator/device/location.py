@@ -234,8 +234,12 @@ async def _build_service_provider(udid: str | None = None) -> Any:
     # stale: have tunneld replace it, then look once more (DEV-50).
     wanted_stale = [u for u in listing.stale if udid is None or u == udid]
     attempted = False
-    for stale_udid in wanted_stale:
-        attempted = await tunneld.reset_stale_tunnel(stale_udid) or attempted
+    try:
+        for stale_udid in wanted_stale:
+            attempted = await tunneld.reset_stale_tunnel(stale_udid) or attempted
+    except BaseException:   # cancelled mid-reset: close what the first listing opened
+        await tunneld.close_rsds(listing.rsds)
+        raise
     if attempted:
         await tunneld.close_rsds(listing.rsds)   # the first listing's handles
         listing = await _list_devices()
