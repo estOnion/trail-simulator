@@ -70,7 +70,8 @@ path (from the project root). A global install can just use
 Run from a terminal like this, nothing restarts tunneld if it exits, and the
 backend then reports the phone as unreachable until you start it again. To have
 launchd keep tunneld running (and restart it) without the full base-station
-install, run `sudo ./scripts/install.sh --tunneld-only` once; remove it with
+install, stop the terminal tunneld and run `sudo ./scripts/install.sh --tunneld-only` once
+(the installer refuses while another tunneld holds port 49151); remove it with
 `sudo ./scripts/uninstall.sh --tunneld-only`. If tunneld is up but a phone's
 tunnel has gone stale (Wi-Fi sleep, a cable glitch), the backend asks tunneld to
 replace that tunnel itself, at most once a minute per phone.
@@ -304,6 +305,9 @@ day-to-day use runs as your normal user.
 If you only want the tunneld job (for example you run the app from a terminal),
 use `sudo ./scripts/install.sh --tunneld-only`; it leaves the app's LaunchAgent
 alone. A tunneld started from a terminal is not restarted when it exits.
+Stop any tunneld running in a terminal first: while one holds port 49151 the
+installer refuses to install (the daemon could not bind the port and would keep
+failing).
 
 Setup, on a USB-tethered iPhone:
 

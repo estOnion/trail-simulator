@@ -74,6 +74,17 @@ chmod 755 "${LOG_DIR}"
 # ---- render + install LaunchDaemon (tunneld) -------------------------------
 echo "[1/4] Installing ${DAEMON_LABEL}..."
 
+# A tunneld that is not ours (usually one started in a terminal) already holds
+# port 49151: the daemon could not bind it and launchd would restart it forever,
+# while the checks below would report the terminal tunneld as the daemon.
+if ! launchctl print "system/${DAEMON_LABEL}" >/dev/null 2>&1 \
+   && /usr/bin/nc -z 127.0.0.1 49151 2>/dev/null; then
+  echo "WARNING: a tunneld is already running on 127.0.0.1:49151, probably in a terminal."
+  echo "  Stop it first (Ctrl-C in that terminal), or the daemon will keep failing to bind."
+  echo "  Nothing was installed. Re-run this installer once port 49151 is free."
+  exit 1
+fi
+
 # bootout if already loaded (idempotent re-install)
 if launchctl print "system/${DAEMON_LABEL}" >/dev/null 2>&1; then
   launchctl bootout "system/${DAEMON_LABEL}" 2>/dev/null || true

@@ -41,6 +41,10 @@ def test_installer_scripts_parse_and_take_the_flag():
         script = root / name
         subprocess.run(["bash", "-n", str(script)], check=True)
         assert "--tunneld-only" in script.read_text()
+    # The installer refuses, installing nothing, when another tunneld holds the port.
+    text = (root / "install.sh").read_text()
+    assert "nc -z 127.0.0.1 49151" in text
+    assert "a tunneld is already running" in text.lower()
 
 
 def test_tunnel_not_running_raises_device_unavailable_with_tunnel_down_code(monkeypatch):
