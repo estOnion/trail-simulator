@@ -202,6 +202,19 @@ class LocationClient:
 # ---------------------------------------------------------------------- #
 # Service provider resolution
 # ---------------------------------------------------------------------- #
+async def _list_devices() -> Any:
+    from . import tunneld
+
+    try:
+        return await tunneld.list_devices()
+    except DeviceUnavailable:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise DeviceUnavailable(
+            f"tunneld query failed: {e}", code="device.tunnel_down"
+        ) from e
+
+
 async def _build_service_provider(udid: str | None = None) -> Any:
     """Get an RSD handle from tunneld. DVT on iOS 17+ requires tunneld —
     plain lockdown returns InvalidService, so we don't fall back.
@@ -209,21 +222,22 @@ async def _build_service_provider(udid: str | None = None) -> Any:
     If `udid` is set, filter the tunneld device list to that device; otherwise,
     require exactly one device to avoid silently injecting into the wrong phone.
     """
-    from pymobiledevice3.tunneld.api import (
-        TUNNELD_DEFAULT_ADDRESS,
-        get_tunneld_devices,
-    )
-    from .tunneld import rsd_udid, start_instructions, tunneld_reachable
+    from . import tunneld
+    from .tunneld import rsd_udid, start_instructions
 
-    if not tunneld_reachable():
+    if not tunneld.tunneld_reachable():
         raise DeviceUnavailable(start_instructions(), code="device.tunnel_down")
 
-    try:
-        rsds = await get_tunneld_devices(TUNNELD_DEFAULT_ADDRESS)
-    except Exception as e:
-        raise DeviceUnavailable(
-            f"tunneld query failed: {e}", code="device.tunnel_down"
-        ) from e
+    listing = await _list_devices()
+    # A tunnel tunneld lists but whose service discovery does not connect is
+    # stale: have tunneld replace it, then look once more (DEV-50).
+    wanted_stale = [u for u in listing.stale if udid is None or u == udid]
+    attempted = False
+    for stale_udid in wanted_stale:
+        attempted = await tunneld.reset_stale_tunnel(stale_udid) or attempted
+    if attempted:
+        listing = await _list_devices()
+    rsds = listing.rsds
 
     if udid is not None:
         rsds = [r for r in rsds if rsd_udid(r) == udid]

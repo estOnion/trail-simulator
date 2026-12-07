@@ -1,0 +1,243 @@
+"""DEV-50, DEV-51: bounded requests to tunneld, and replacing a stale tunnel.
+
+Every test talks to a fake tunneld on an ephemeral local port; the real
+tunneld (127.0.0.1:49151) is never contacted."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+from trail_simulator.device import location, tunneld
+from trail_simulator.device.injector import DeviceUnavailable
+
+TUNNEL = {"tunnel-address": "fd00::1", "tunnel-port": 5000, "interface": "utun5"}
+
+
+class FakeTunneld:
+    """A tunneld that lists ``tunnels`` and records /cancel and /start-tunnel."""
+
+    def __init__(self) -> None:
+        self.tunnels: dict[str, list[dict]] = {}
+        self.calls: list[str] = []
+        self.on_start = lambda udid: None
+        self.hang_s = 0.0
+        self.fail_start = False
+        self.cancel_removes = True
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):  # noqa: D102
+                pass
+
+            def do_GET(self):  # noqa: N802
+                url = urlparse(self.path)
+                udid = (parse_qs(url.query).get("udid") or [""])[0]
+                if outer.hang_s:
+                    time.sleep(outer.hang_s)
+                if url.path == "/":
+                    body, code = outer.tunnels, 200
+                elif url.path == "/cancel":
+                    outer.calls.append(f"cancel {udid}")
+                    if outer.cancel_removes:
+                        outer.tunnels.pop(udid, None)
+                    body, code = {"data": True}, 200
+                elif url.path == "/start-tunnel":
+                    outer.calls.append(f"start {udid}")
+                    if outer.fail_start:
+                        body, code = {"error": "no"}, 501
+                    else:
+                        outer.on_start(udid)
+                        body, code = {"address": "fd00::2", "port": 5001, "interface": "utun6"}, 200
+                else:
+                    body, code = {}, 404
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class FakeRsd:
+    def __init__(self, udid: str) -> None:
+        self.udid = udid
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    f = FakeTunneld()
+    monkeypatch.setattr(tunneld, "_default_address", lambda: ("127.0.0.1", f.port))
+    monkeypatch.setattr(tunneld, "tunneld_reachable", lambda *a, **k: True)
+    monkeypatch.setattr(tunneld, "_last_reset", {})
+    # An RSD connects only for a tunnel whose address is the "good" one.
+    async def open_rsd(details):
+        if details["tunnel-address"] != "fd00::2":
+            raise TimeoutError("stale")
+        return FakeRsd(details["udid"])
+    monkeypatch.setattr(tunneld, "_open_rsd", open_rsd)
+    yield f
+    f.stop()
+
+
+def _good(udid: str) -> dict:
+    return {"tunnel-address": "fd00::2", "tunnel-port": 5001, "interface": "utun6", "udid": udid}
+
+
+def _stale(udid: str) -> dict:
+    return {**TUNNEL, "udid": udid}
+
+
+# ---------------------------------------------------------------- DEV-51
+@pytest.mark.asyncio
+async def test_listing_returns_tunnels(fake):
+    fake.tunnels = {"A": [TUNNEL]}
+    assert await tunneld.list_tunnels() == {"A": [TUNNEL]}
+
+
+@pytest.mark.asyncio
+async def test_a_listing_that_does_not_answer_fails_with_tunnel_down_and_does_not_block(fake, monkeypatch):
+    monkeypatch.setattr(tunneld, "REQUEST_TIMEOUT_S", 0.2)
+    fake.hang_s = 1.5
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.02)
+            ticks += 1
+
+    t = asyncio.create_task(ticker())
+    start = time.monotonic()
+    with pytest.raises(DeviceUnavailable) as ei:
+        await tunneld.list_tunnels()
+    took = time.monotonic() - start
+    t.cancel()
+    assert ei.value.code == "device.tunnel_down"
+    assert "not answering" in str(ei.value)
+    assert took < 1.2
+    assert ticks >= 5  # the event loop kept running while we waited
+
+
+@pytest.mark.asyncio
+async def test_a_refused_connection_fails_the_same_way(monkeypatch):
+    # Port 1 on localhost: nothing listens there.
+    monkeypatch.setattr(tunneld, "_default_address", lambda: ("127.0.0.1", 1))
+    with pytest.raises(DeviceUnavailable) as ei:
+        await tunneld.list_tunnels()
+    assert ei.value.code == "device.tunnel_down"
+
+
+def test_timeouts_are_the_specified_ones():
+    assert tunneld.REQUEST_TIMEOUT_S == 5.0
+    assert tunneld.START_TUNNEL_TIMEOUT_S == 20.0
+    assert tunneld.tunneld_reachable.__defaults__ == (5.0,)
+
+
+def test_the_blocking_pymobiledevice3_listing_is_not_used():
+    import pathlib
+    root = pathlib.Path(location.__file__).parent.parent
+    for f in root.rglob("*.py"):
+        assert "get_tunneld_devices" not in f.read_text(), f
+
+
+# ---------------------------------------------------------------- DEV-50
+@pytest.mark.asyncio
+async def test_stale_tunnel_is_replaced_then_the_device_opens(fake):
+    fake.tunnels = {"A": [_stale("A")]}
+    fake.on_start = lambda udid: fake.tunnels.__setitem__(udid, [_good(udid)])
+    rsd = await location._build_service_provider(udid="A")
+    assert rsd.udid == "A"
+    assert fake.calls == ["cancel A", "start A"]
+
+
+@pytest.mark.asyncio
+async def test_a_reset_is_logged_once_with_the_udid_and_outcome(fake, caplog):
+    fake.tunnels = {"A": [_stale("A")]}
+    fake.on_start = lambda udid: fake.tunnels.__setitem__(udid, [_good(udid)])
+    with caplog.at_level(logging.INFO):
+        await location._build_service_provider(udid="A")
+    lines = [r.getMessage() for r in caplog.records if "reset stale tunnel" in r.getMessage()]
+    assert lines == ["[tunneld] reset stale tunnel for A: ok"]
+
+
+@pytest.mark.asyncio
+async def test_reset_at_most_once_per_60_s_per_udid(fake, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(tunneld, "_clock", lambda: now[0])
+    fake.cancel_removes = False        # the phone is really gone: A stays stale
+    fake.tunnels = {"A": [_stale("A")]}
+    for _ in range(2):
+        with pytest.raises(DeviceUnavailable) as ei:
+            await location._build_service_provider(udid="A")
+        assert ei.value.code == "device.not_reachable"
+    assert fake.calls == ["cancel A", "start A"]   # one reset, not two
+    now[0] += 61
+    with pytest.raises(DeviceUnavailable):
+        await location._build_service_provider(udid="A")
+    assert fake.calls == ["cancel A", "start A"] * 2
+
+
+@pytest.mark.asyncio
+async def test_failed_reset_keeps_device_not_reachable_and_is_logged(fake, caplog):
+    fake.cancel_removes = False
+    fake.fail_start = True
+    fake.tunnels = {"A": [_stale("A")]}
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(DeviceUnavailable) as ei:
+            await location._build_service_provider(udid="A")
+    assert ei.value.code == "device.not_reachable"
+    assert "udid=A" in str(ei.value)
+    lines = [r.getMessage() for r in caplog.records if "reset stale tunnel" in r.getMessage()]
+    assert len(lines) == 1 and lines[0].startswith("[tunneld] reset stale tunnel for A: failed: ")
+
+
+@pytest.mark.asyncio
+async def test_unpinned_lookup_resets_each_stale_udid(fake):
+    fake.tunnels = {"A": [_stale("A")], "B": [_stale("B")]}
+    fake.on_start = lambda udid: fake.tunnels.__setitem__(udid, [_good(udid)])
+    with pytest.raises(DeviceUnavailable) as ei:
+        await location._build_service_provider()
+    assert ei.value.code == "device.multiple"      # both came back: still two phones
+    assert sorted(fake.calls) == ["cancel A", "cancel B", "start A", "start B"]
+
+
+@pytest.mark.asyncio
+async def test_pinned_lookup_resets_only_its_own_udid(fake):
+    fake.tunnels = {"A": [_stale("A")], "B": [_stale("B")]}
+    fake.on_start = lambda udid: fake.tunnels.__setitem__(udid, [_good(udid)])
+    rsd = await location._build_service_provider(udid="A")
+    assert rsd.udid == "A"
+    assert fake.calls == ["cancel A", "start A"]
+
+
+@pytest.mark.asyncio
+async def test_nothing_is_reset_when_every_tunnel_connects(fake):
+    fake.tunnels = {"A": [_good("A")]}
+    rsd = await location._build_service_provider(udid="A")
+    assert rsd.udid == "A"
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_phone_tunneld_does_not_list_is_not_reset(fake):
+    fake.tunnels = {}
+    with pytest.raises(DeviceUnavailable) as ei:
+        await location._build_service_provider(udid="A")
+    assert ei.value.code == "device.not_reachable"
+    assert fake.calls == []

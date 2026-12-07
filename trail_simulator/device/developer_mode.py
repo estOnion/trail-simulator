@@ -75,19 +75,10 @@ async def _preflight_via_tunneld(udid: str | None = None) -> PreflightResult:
             + start_instructions(),
         )
 
-    try:
-        from pymobiledevice3.tunneld.api import (
-            TUNNELD_DEFAULT_ADDRESS,
-            get_tunneld_devices,
-        )
-    except ImportError as e:
-        return PreflightResult(
-            False, None, None, None,
-            f"pymobiledevice3 tunneld api missing: {e}",
-        )
+    from .tunneld import list_devices
 
     try:
-        rsds = await get_tunneld_devices(TUNNELD_DEFAULT_ADDRESS)
+        rsds = (await list_devices()).rsds
     except Exception as e:  # noqa: BLE001
         return PreflightResult(
             False, None, None, None,
@@ -109,7 +100,7 @@ async def _preflight_via_tunneld(udid: str | None = None) -> PreflightResult:
             break
         await asyncio.sleep(1.0)
         try:
-            rsds = await get_tunneld_devices(TUNNELD_DEFAULT_ADDRESS)
+            rsds = (await list_devices()).rsds
         except Exception:  # noqa: BLE001
             continue
 
