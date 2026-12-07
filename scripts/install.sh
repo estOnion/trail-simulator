@@ -2,7 +2,20 @@
 # Trail Simulator base-station installer. Installs tunneld as a LaunchDaemon
 # (root) and the Trail Simulator app as a LaunchAgent (user). Idempotent —
 # safe to re-run.
+#
+#   sudo ./scripts/install.sh                 tunneld daemon + app agent
+#   sudo ./scripts/install.sh --tunneld-only  the tunneld daemon alone (KeepAlive,
+#                                             launchd restarts it whenever it
+#                                             exits); the app agent is left alone
 set -euo pipefail
+
+TUNNELD_ONLY=0
+for arg in "$@"; do
+  case "${arg}" in
+    --tunneld-only) TUNNELD_ONLY=1 ;;
+    *) echo "Unknown option: ${arg}"; echo "Usage: sudo ./scripts/install.sh [--tunneld-only]"; exit 2 ;;
+  esac
+done
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VENV_PYTHON="${PROJECT_ROOT}/.venv/bin/python"
@@ -47,7 +60,9 @@ TARGET_UID="$(/usr/bin/id -u "${TARGET_USER}")"
 AGENT_PLIST="${TARGET_HOME}/Library/LaunchAgents/${AGENT_LABEL}.plist"
 
 echo "Target user:     ${TARGET_USER} (uid=${TARGET_UID})"
-echo "Agent plist:     ${AGENT_PLIST}"
+if [[ $TUNNELD_ONLY -eq 0 ]]; then
+  echo "Agent plist:     ${AGENT_PLIST}"
+fi
 echo "Daemon plist:    ${DAEMON_PLIST}"
 echo
 
@@ -72,6 +87,23 @@ sed \
 chown root:wheel "${DAEMON_PLIST}"
 chmod 644 "${DAEMON_PLIST}"
 launchctl bootstrap system "${DAEMON_PLIST}"
+
+# ---- tunneld only: no app agent, no app smoke test -------------------------
+if [[ $TUNNELD_ONLY -eq 1 ]]; then
+  echo "[2/2] --tunneld-only: leaving the app LaunchAgent (${AGENT_LABEL}) alone."
+  sleep 4
+  if launchctl print "system/${DAEMON_LABEL}" 2>/dev/null | grep -q 'state = running' \
+     && /usr/bin/nc -z 127.0.0.1 49151 2>/dev/null; then
+    echo "  tunneld: running + listening on 49151 ✓"
+  else
+    echo "  tunneld: not up yet — check /var/log/trail-simulator/tunneld.log"
+  fi
+  echo
+  echo "tunneld now restarts itself whenever it exits (launchd KeepAlive)."
+  echo "Restart it by hand with: sudo launchctl kickstart -k system/${DAEMON_LABEL}"
+  echo "Remove it with:          sudo ./scripts/uninstall.sh --tunneld-only"
+  exit 0
+fi
 
 # ---- render + install LaunchAgent (app) ------------------------------------
 echo "[2/4] Installing ${AGENT_LABEL}..."

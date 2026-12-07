@@ -41,7 +41,9 @@ _ENTRIES = [
        "device's connection to the host is fine. Check the host's internet "
        "connection, or wait a minute if the router is busy, then walk again."),
     _e("device.tunnel_down", (FAULT, REJECTION),
-       "Start the tunnel on the host: `sudo pymobiledevice3 remote tunneld`. "
+       "Start tunneld on the host with `sudo pymobiledevice3 remote tunneld`, or keep it running "
+       "with `sudo ./scripts/install.sh --tunneld-only`; if it is installed but not answering, "
+       "restart it with `sudo launchctl kickstart -k system/com.trail-simulator.tunneld`. "
        "Auto-resume continues once the phone is reachable."),
     _e("device.not_reachable", (FAULT, REJECTION),
        "Connect the iPhone to the host by USB, unlock it and tap Trust, or put it "

@@ -179,6 +179,11 @@ RemoteXPC tunnel, which tunneld provides. In a SEPARATE terminal, run:
 Leave it running. If the app is already running, tunneld will be picked up
 automatically — you do not need to restart the app.
 
+Run from a terminal, nothing restarts tunneld when it exits. To have launchd
+keep it running (and restart it) instead, install it as a service:
+
+    sudo ./scripts/install.sh --tunneld-only
+
 For Wi-Fi-only operation (no USB cable), the iPhone must already have been
 paired via USB once and have Wi-Fi pairing enabled:
 
