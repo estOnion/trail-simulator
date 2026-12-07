@@ -66,9 +66,10 @@ async def _preflight_via_tunneld(udid: str | None = None) -> PreflightResult:
     the iPhone has `wifi-connections on` and is on the same LAN, tunneld will
     surface it here even with no cable attached.
     """
-    from .tunneld import rsd_udid, start_instructions, tunneld_reachable
+    from . import tunneld
+    from .tunneld import rsd_udid, start_instructions
 
-    if not tunneld_reachable():
+    if not await asyncio.to_thread(tunneld.tunneld_reachable):
         return PreflightResult(
             False, None, None, None,
             "No matching iPhone over USB, and tunneld is not running.\n\n"

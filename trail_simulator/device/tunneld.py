@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import socket
@@ -20,6 +21,10 @@ log = logging.getLogger(__name__)
 # DEV-51: every request to tunneld's HTTP API is bounded.
 REQUEST_TIMEOUT_S = 5.0        # listing, cancelling and the reachability probe
 START_TUNNEL_TIMEOUT_S = 20.0  # starting a tunnel
+CONNECT_TIMEOUT_S = 5.0        # connecting to one tunnel's service discovery
+# tunneld cancels a tunnel in a task that may still be unwinding; give it a
+# moment before asking for a new one for the same UDID (ADR-0062).
+CANCEL_SETTLE_S = 1.5
 # DEV-50: a UDID's tunnel is replaced at most once in this long.
 RESET_INTERVAL_S = 60.0
 
@@ -113,8 +118,23 @@ async def _open_rsd(details: dict) -> Any:
     rsd = RemoteServiceDiscoveryService(
         (details["tunnel-address"], details["tunnel-port"]), name=details["interface"]
     )
-    await rsd.connect()
+    try:
+        await asyncio.wait_for(rsd.connect(), CONNECT_TIMEOUT_S)
+    except Exception:
+        await close_rsds([rsd])
+        raise
     return rsd
+
+
+async def close_rsds(rsds: list[Any]) -> None:
+    """Close service-discovery handles we are not going to use. Errors are ignored."""
+    for rsd in rsds:
+        try:
+            result = getattr(rsd, "close", lambda: None)()
+            if inspect.isawaitable(result):
+                await result
+        except Exception:  # noqa: BLE001
+            pass
 
 
 @dataclass
@@ -132,21 +152,26 @@ async def list_devices() -> TunnelListing:
     (DEV-51), and remembering the UDIDs that were listed but did not connect."""
     tunnels = await list_tunnels()
     out = TunnelListing()
-    for udid, details in tunnels.items():
-        connected = False
-        for d in details or []:
-            try:
-                out.rsds.append(await _open_rsd(d))
-                connected = True
-            except (TimeoutError, ConnectionError):
-                continue
-        if details and not connected:
-            out.stale.append(udid)
+    try:
+        for udid, details in tunnels.items():
+            connected = False
+            for d in details or []:
+                try:
+                    out.rsds.append(await _open_rsd(d))
+                    connected = True
+                except Exception:  # noqa: BLE001 - any failure to connect means stale
+                    continue
+            if details and not connected:
+                out.stale.append(udid)
+    except BaseException:
+        await close_rsds(out.rsds)   # cancelled mid-listing: do not leak handles
+        raise
     return out
 
 
 _last_reset: dict[str, float] = {}
 _clock = time.monotonic
+_sleep = asyncio.sleep
 
 
 async def reset_stale_tunnel(udid: str) -> bool:
@@ -160,6 +185,7 @@ async def reset_stale_tunnel(udid: str) -> bool:
     _last_reset[udid] = now
     try:
         await cancel_tunnel(udid)
+        await _sleep(CANCEL_SETTLE_S)
         await start_tunnel(udid)
     except (OSError, ValueError) as e:
         log.warning("[tunneld] reset stale tunnel for %s: failed: %s", udid, e or type(e).__name__)

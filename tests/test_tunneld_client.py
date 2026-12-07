@@ -77,6 +77,10 @@ class FakeTunneld:
 class FakeRsd:
     def __init__(self, udid: str) -> None:
         self.udid = udid
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
 
 
 @pytest.fixture
@@ -85,11 +89,19 @@ def fake(monkeypatch):
     monkeypatch.setattr(tunneld, "_default_address", lambda: ("127.0.0.1", f.port))
     monkeypatch.setattr(tunneld, "tunneld_reachable", lambda *a, **k: True)
     monkeypatch.setattr(tunneld, "_last_reset", {})
+    f.sleeps = []
+
+    async def fast_sleep(delay):
+        f.sleeps.append((delay, list(f.calls)))
+    monkeypatch.setattr(tunneld, "_sleep", fast_sleep)
+    f.opened = []
     # An RSD connects only for a tunnel whose address is the "good" one.
     async def open_rsd(details):
         if details["tunnel-address"] != "fd00::2":
             raise TimeoutError("stale")
-        return FakeRsd(details["udid"])
+        rsd = FakeRsd(details["udid"])
+        f.opened.append(rsd)
+        return rsd
     monkeypatch.setattr(tunneld, "_open_rsd", open_rsd)
     yield f
     f.stop()
@@ -241,3 +253,135 @@ async def test_a_phone_tunneld_does_not_list_is_not_reset(fake):
         await location._build_service_provider(udid="A")
     assert ei.value.code == "device.not_reachable"
     assert fake.calls == []
+
+
+# ------------------------------------------------- review round 3 fixes
+@pytest.mark.asyncio
+async def test_the_reachability_probe_does_not_block_the_event_loop(fake, monkeypatch):
+    def slow_probe(*a, **k):
+        time.sleep(0.5)
+        return True
+    monkeypatch.setattr(tunneld, "tunneld_reachable", slow_probe)
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.02)
+            ticks += 1
+
+    t = asyncio.create_task(ticker())
+    assert await location.LocationClient().reachable() is True
+    assert ticks >= 5
+    ticks = 0
+    fake.tunnels = {"A": [_good("A")]}
+    await location._build_service_provider(udid="A")
+    t.cancel()
+    assert ticks >= 5
+
+
+@pytest.mark.asyncio
+async def test_the_first_listings_handles_are_closed_before_relisting(fake):
+    fake.tunnels = {"A": [_good("A")], "B": [_stale("B")]}   # B is stale, A connects
+    fake.on_start = lambda udid: fake.tunnels.__setitem__(udid, [_good(udid)])
+    rsd = await location._build_service_provider(udid="B")
+    assert rsd.udid == "B" and not rsd.closed
+    # First listing opened A; the relist opened A and B. Only B (the wanted one) stays open.
+    assert [r.udid for r in fake.opened] == ["A", "A", "B"]
+    assert [r for r in fake.opened if not r.closed] == [rsd]
+
+
+@pytest.mark.asyncio
+async def test_filtered_out_and_multiple_handles_are_closed(fake):
+    fake.tunnels = {"A": [_good("A")], "B": [_good("B")]}
+    with pytest.raises(DeviceUnavailable) as ei:
+        await location._build_service_provider()
+    assert ei.value.code == "device.multiple"
+    assert all(r.closed for r in fake.opened) and len(fake.opened) == 2
+    fake.opened.clear()
+    with pytest.raises(DeviceUnavailable) as ei:
+        await location._build_service_provider(udid="C")
+    assert ei.value.code == "device.not_reachable"
+    assert all(r.closed for r in fake.opened) and len(fake.opened) == 2
+
+
+@pytest.mark.asyncio
+async def test_any_failure_to_connect_marks_the_udid_stale_not_the_listing_failed(fake, monkeypatch):
+    fake.tunnels = {"A": [_stale("A")]}
+
+    async def boom(details):
+        raise OSError(65, "No route to host")      # an OSError that is not a ConnectionError
+    monkeypatch.setattr(tunneld, "_open_rsd", boom)
+    listing = await tunneld.list_devices()
+    assert listing.rsds == [] and listing.stale == ["A"]
+
+    async def incomplete(details):
+        raise asyncio.IncompleteReadError(b"", 4)
+    monkeypatch.setattr(tunneld, "_open_rsd", incomplete)
+    assert (await tunneld.list_devices()).stale == ["A"]
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_listing_closes_what_it_opened_and_propagates(fake, monkeypatch):
+    fake.tunnels = {"A": [_good("A")], "B": [_good("B")]}
+    opened = []
+
+    async def open_then_cancel(details):
+        if opened:
+            raise asyncio.CancelledError()
+        rsd = FakeRsd("A")
+        opened.append(rsd)
+        return rsd
+    monkeypatch.setattr(tunneld, "_open_rsd", open_then_cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await tunneld.list_devices()
+    assert opened[0].closed
+
+
+@pytest.mark.asyncio
+async def test_connecting_to_a_tunnel_is_bounded_and_the_handle_closed(monkeypatch):
+    import pymobiledevice3.remote.remote_service_discovery as rsd_mod
+
+    made = []
+
+    class Hanging:
+        def __init__(self, *a, **k):
+            self.closed = False
+            made.append(self)
+
+        async def connect(self):
+            await asyncio.sleep(30)
+
+        async def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(rsd_mod, "RemoteServiceDiscoveryService", Hanging)
+    monkeypatch.setattr(tunneld, "CONNECT_TIMEOUT_S", 0.1)
+    start = time.monotonic()
+    with pytest.raises(TimeoutError):
+        await tunneld._open_rsd(TUNNEL)
+    assert time.monotonic() - start < 2
+    assert made[0].closed
+
+
+def test_the_shipped_connect_bound_is_five_seconds():
+    assert tunneld.CONNECT_TIMEOUT_S == 5.0
+
+
+@pytest.mark.asyncio
+async def test_a_connect_that_times_out_marks_the_udid_stale(fake, monkeypatch):
+    fake.tunnels = {"A": [_stale("A")]}
+
+    async def timing_out(details):
+        raise TimeoutError()
+    monkeypatch.setattr(tunneld, "_open_rsd", timing_out)
+    assert (await tunneld.list_devices()).stale == ["A"]
+
+
+@pytest.mark.asyncio
+async def test_a_reset_waits_between_cancel_and_start(fake):
+    fake.tunnels = {"A": [_stale("A")]}
+    fake.on_start = lambda udid: fake.tunnels.__setitem__(udid, [_good(udid)])
+    await location._build_service_provider(udid="A")
+    assert fake.sleeps == [(1.5, ["cancel A"])]      # after the cancel, before the start
+    assert fake.calls == ["cancel A", "start A"]

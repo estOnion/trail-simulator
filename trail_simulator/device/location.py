@@ -60,8 +60,9 @@ class LocationClient:
 
     async def reachable(self) -> bool:
         """Whether the iOS device tunnel is up. Used by auto-resume polling."""
-        from .tunneld import tunneld_reachable
-        return tunneld_reachable()
+        from . import tunneld
+        # A blocking socket call: keep it off the event loop (DEV-51).
+        return await asyncio.to_thread(tunneld.tunneld_reachable)
 
     async def _connect(self) -> None:
         from pymobiledevice3.services.dvt.instruments.dvt_provider import (
@@ -225,7 +226,7 @@ async def _build_service_provider(udid: str | None = None) -> Any:
     from . import tunneld
     from .tunneld import rsd_udid, start_instructions
 
-    if not tunneld.tunneld_reachable():
+    if not await asyncio.to_thread(tunneld.tunneld_reachable):
         raise DeviceUnavailable(start_instructions(), code="device.tunnel_down")
 
     listing = await _list_devices()
@@ -236,11 +237,14 @@ async def _build_service_provider(udid: str | None = None) -> Any:
     for stale_udid in wanted_stale:
         attempted = await tunneld.reset_stale_tunnel(stale_udid) or attempted
     if attempted:
+        await tunneld.close_rsds(listing.rsds)   # the first listing's handles
         listing = await _list_devices()
     rsds = listing.rsds
 
     if udid is not None:
-        rsds = [r for r in rsds if rsd_udid(r) == udid]
+        wanted = [r for r in rsds if rsd_udid(r) == udid]
+        await tunneld.close_rsds([r for r in rsds if all(r is not w for w in wanted)])
+        rsds = wanted
         if not rsds:
             raise DeviceUnavailable(
                 f"Device with udid={udid} is not reachable via tunneld.",
@@ -256,6 +260,7 @@ async def _build_service_provider(udid: str | None = None) -> Any:
         )
 
     if len(rsds) > 1:
+        await tunneld.close_rsds(rsds)
         udids = ", ".join(rsd_udid(r) or "<?>" for r in rsds)
         raise DeviceUnavailable(
             f"Multiple devices reachable via tunneld: [{udids}]. "
