@@ -105,6 +105,20 @@ final class AppLogTests: XCTestCase {
         XCTAssertEqual(AppLog.sendFailureText(BackendError(kind: .rejected(500), message: "boom")), "Server 500: boom")
     }
 
+    func testCancellationsAreNotLoggedAsFailedRequests() {
+        let l = log()
+        l.logFailure(CancellationError())
+        l.logFailure(URLError(.cancelled))
+        l.logFailure(BackendError.unanswered(URLError(.cancelled)))
+        l.logFailure(BackendError.notSent("cancelled"))
+        XCTAssertTrue(l.entries.isEmpty)
+        XCTAssertTrue(AppLog.isCancellation(CancellationError()))
+        XCTAssertFalse(AppLog.isCancellation(BackendError.unanswered(URLError(.timedOut))))
+        // A real failure after them is still logged.
+        l.logFailure(BackendError.unanswered(URLError(.timedOut)))
+        XCTAssertEqual(l.entries.count, 1)
+    }
+
     func testLogFailureLogsTheRawTextOnceAndClassifiesTheError() {
         let l = log()
         let unanswered = BackendError.unanswered(URLError(.timedOut))

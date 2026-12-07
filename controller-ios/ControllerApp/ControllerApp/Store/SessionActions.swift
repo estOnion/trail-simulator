@@ -44,6 +44,9 @@ final class SessionActions: ObservableObject {
     /// refusal (IOS-11), so the notice center can raise its notice (IOS-37).
     var onFailure: ((BackendError) -> Void)? = nil
 
+    /// Called for a cooldown refusal, which is logged but raises no notice.
+    var onCooldown: ((BackendError) -> Void)? = nil
+
     /// Called when a start is sent (Walk, Try again, Skip cooldown): the notice
     /// center forgets the acknowledgements of backend incidents (IOS-37, rule 4).
     var onStart: (() -> Void)? = nil
@@ -54,6 +57,7 @@ final class SessionActions: ObservableObject {
     /// Raises a user-initiated notice for each failure and logs it (IOS-37, IOS-41).
     func attach(notices: NoticeCenter, log: AppLog, catalogue: IncidentCatalogue) {
         onStart = { notices.forgetIncidentAcknowledgements() }
+        onCooldown = { e in log.logFailure(e) }
         onFailure = { e in
             log.logFailure(e)
             notices.post(Notice.failure(e, remedyFor: catalogue.remedy(for:)), userInitiated: true)
@@ -72,6 +76,7 @@ final class SessionActions: ObservableObject {
             lastFailure = failure
             if let d = failure.cooldown {
                 cooldown = d
+                if raise { onCooldown?(failure) }
             } else {
                 errorMessage = failure.controlLine
                 if raise { onFailure?(failure) }

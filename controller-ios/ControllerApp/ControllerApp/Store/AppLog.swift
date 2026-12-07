@@ -90,9 +90,21 @@ final class AppLog: ObservableObject {
     @discardableResult
     func logFailure(_ error: Error) -> BackendError {
         let e = (error as? BackendError) ?? BackendError.notSent(error.localizedDescription)
+        // A request cancelled because its screen went away is not a failure.
+        if Self.isCancellation(error) { return e }
         append("Request failed: \(e.technical.isEmpty ? e.message : e.technical)",
                code: e.incident?.code, incidentId: e.incident?.id)
         return e
+    }
+
+    /// Whether an error is a cancelled request or task, however it was wrapped.
+    static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let e = error as? BackendError {
+            if e.kind == .notSent && e.message == "cancelled" { return true }
+            return e.urlErrorCode == URLError.cancelled.rawValue
+        }
+        return (error as NSError).domain == NSURLErrorDomain && (error as NSError).code == NSURLErrorCancelled
     }
 
     // MARK: - Sending (IOS-42)

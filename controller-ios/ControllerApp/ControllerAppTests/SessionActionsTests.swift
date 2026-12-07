@@ -97,6 +97,24 @@ final class SessionActionsTests: XCTestCase {
         XCTAssertTrue(log.entries.contains { $0.text.hasPrefix("Request failed") })
     }
 
+    /// A 429 cooldown refusal is logged like any failed request (IOS-41) and
+    /// still raises no notice (IOS-37); the cooldown alert carries it (IOS-11).
+    func testACooldownRefusalIsLoggedButRaisesNoNotice() async {
+        let a = actions()
+        let notices = NoticeCenter()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sa-\(UUID().uuidString)")
+        let log = AppLog(directory: dir)
+        a.attach(notices: notices, log: log,
+                 catalogue: IncidentCatalogue(defaults: UserDefaults(suiteName: "sa-\(UUID().uuidString)")!))
+        let cd = CooldownDetail(cooldown: true, requiredWaitS: 60, jumpKm: 5, reason: "long jump")
+
+        await a.perform { throw BackendError(kind: .rejected(429), message: "long jump", cooldown: cd, technical: "HTTP 429: cooldown") }
+
+        XCTAssertEqual(a.cooldown, cd)
+        XCTAssertTrue(notices.pending.isEmpty)
+        XCTAssertEqual(log.entries.map(\.text), ["Request failed: HTTP 429: cooldown"])
+    }
+
     func testAStartForgetsIncidentAcknowledgements() async {
         let a = actions()
         let notices = NoticeCenter()

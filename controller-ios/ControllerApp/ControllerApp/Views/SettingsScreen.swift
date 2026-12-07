@@ -299,7 +299,9 @@ struct SettingsScreen: View {
             probeMessage = .ok("OK — state: \(snap.state.rawValue)")
             await loadDevices()
         } catch let e as BackendError {
-            // Test connection answers in place; it raises no notice (IOS-21).
+            // Test connection answers in place; it raises no notice (IOS-21),
+            // but a failed request is still logged once (IOS-41).
+            appLog.logFailure(e)
             probeDiagnosis = nil
             if let code = e.urlErrorCode {
                 probeDiagnosis = NetworkDiagnosis.diagnose(
@@ -308,6 +310,7 @@ struct SettingsScreen: View {
             }
             probeMessage = .failure(NetworkDiagnosis.probeText(e, diagnosis: probeDiagnosis))
         } catch {
+            appLog.logFailure(error)
             probeMessage = .failure("Connection failed")
         }
     }
