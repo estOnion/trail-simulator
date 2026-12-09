@@ -36,7 +36,9 @@ state lives in a local SQLite DB so the anti-teleport gate survives restarts.
 ## Requirements
 
 - macOS 13+ (Sequoia tested)
-- Python 3.11+
+- Python 3.11 to 3.13 (CI tests both ends); `uv sync` uses 3.13, pinned in `.python-version`.
+  On 3.15 some dependencies (Pillow, via `pymobiledevice3`) have no prebuilt
+  wheels yet and fail to build.
 - iPhone with Developer Mode on (Settings → Privacy & Security → Developer Mode)
 - iPhone trusted ("Trust This Computer"), tethered via USB at least once
 - `sudo`, for `tunneld` on iOS 17+
