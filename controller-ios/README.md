@@ -93,6 +93,22 @@ backend returns `409` if another device already holds it. With a single device
 it binds automatically. With several, pick this iPhone under Settings → Device
 first.
 
+Picking a device under Settings → Device also fills the Identity field with that
+device's exact name (unsaved; tap **Save UUID** to bind it). A line under the
+field says whether the text matches a listed device name: "✓ matches Anna’s
+iPhone", or that no device name matches. The backend compares loosely (`'` and
+`’` are the same, case and extra spaces are ignored), so you don't have to type
+the curly apostrophe. The app percent-encodes `X-Client-Id` and `X-Device-Name`
+so such characters survive the header.
+
+If **Save UUID** gets a `409` because another ID already holds the phone, the
+reason shows under the field and the app asks "Request binding refresh?". Say
+yes, then read the 4-digit code from the backend's log or from the banner on its
+web UI or observatory page, and type it in the "Enter binding code" prompt. A
+correct code takes the phone over for this ID and saves it. A wrong code asks
+again and says how many attempts are left; after three wrong codes, or 5
+minutes, the request is void and you tap Save UUID to start again.
+
 Map → **Follow** watches another phone's session. *Watch on map only* mirrors
 the leader's position onto your map and leaves your GPS alone; *mirror onto this
 phone* spoofs your GPS along the leader's route until you tap Stop. See the

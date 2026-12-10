@@ -161,6 +161,25 @@ refused at registration. An unknown identity binds itself when it matches a
 connected device's name, or when only one device is connected; anything else
 needs an explicit `POST /api/bind`.
 
+The name match is loose: `'`, `’`, `‘`, `` ` `` and `´` count as the same
+character, case is ignored, and extra spaces are ignored, so `anna's iphone`
+binds to `Anna’s iPhone`. An exact name wins; an ID that loosely matches two
+devices and equals neither matches nothing. The binding is stored under the ID
+as sent. The app percent-encodes `X-Client-Id` and `X-Device-Name` so a curly
+apostrophe survives (the web UI already encoded `X-Device-Name`); the backend
+decodes both.
+
+**Binding refresh.** When a phone's client ID changed and its device is still
+held by the old ID, `POST /api/bind` answers `409` as before. In TrailController,
+Settings → Identity then offers "Request binding refresh?". The backend writes a
+4-digit code to its log (`binding refresh code 4821: client 'X' asks to take
+over 'Y'`) and shows it as a banner on the web UI and the observatory page;
+type it into the app. A correct code takes the device over for that client ID,
+exactly like the operator's takeover (`POST /api/rebind`). The code lasts 5
+minutes and allows 3 attempts; a new request for the same device replaces the
+old one, and a backend restart clears all of them. There is no authentication
+(see the "No auth" note below): anyone who can reach the port can read the code.
+
 ```bash
 curl http://127.0.0.1:8080/api/devices
 curl -H "X-Device-Name: Jack iPhone" http://127.0.0.1:8080/api/status
@@ -193,9 +212,11 @@ app shows which scenario you are in:
   `/api/devices`.
 - `client 'X' does not match any device name; expected one of [...]` — the
   client id (Settings → Identity, defaults to the phone's name) matches none of
-  the registered names. Rename it or `POST /api/bind`.
+  the registered names, even loosely, or loosely matches two. In the app, pick
+  the phone in the Device list to fill in its exact name, or `POST /api/bind`.
 - `device 'X' is already bound to client 'Y'` — another client holds that
-  phone; disconnect it or bind a different device.
+  phone; disconnect it, bind a different device, or request a binding refresh
+  from the app (see above).
 - `no client/device specified and N devices are connected` — a request arrived
   without an identity header while several devices are registered. Only affects
   custom tooling; the app and web UI always send one.
@@ -423,6 +444,7 @@ uvx datasette trail-simulator.db
 ## Tests
 
 ```bash
+uv sync --extra dev
 uv run pytest
 ```
 

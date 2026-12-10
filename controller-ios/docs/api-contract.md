@@ -11,10 +11,18 @@ The backend runs one session per device, so most endpoints need to know which
 one you mean. Resolution order:
 
 1. `X-Client-Id` header (or `?client=` on WebSockets) — the UUID from Settings →
-   Identity. Preferred. Auto-binds when only one device is connected.
+   Identity. Preferred. Auto-binds when only one device is connected, or when it
+   matches a device's name (exactly, else loosely: apostrophe forms, case and
+   extra spaces ignored; an ambiguous loose match matches nothing).
 2. `X-Device-Name` header (or `?device=`) — the iPhone's name. Fallback for the
    web frontend.
 3. Neither: allowed only when a single device is registered.
+
+The app percent-encodes both header values (iOS cuts a header value at the first
+character outside Latin-1, such as the curly apostrophe in `Anna’s iPhone`, which
+goes out as `Anna%E2%80%99s iPhone`); the backend percent-decodes them as UTF-8.
+A value without `%` escapes is used as sent. The `?client=` query value is not
+decoded.
 
 Failures are `404` when the name or UUID isn't registered, and `409` with
 `Multiple devices registered; send X-Device-Name header.` when the request is
@@ -23,8 +31,9 @@ ambiguous.
 ## Error bodies
 
 Every failed REST request under `/api/`, whatever its status, answers JSON
-`{detail, incident}`. `detail` is a string, except the cooldown `429` (an object)
-and request-validation `422` (a list). `incident` is `{id, code, remedy}` for the
+`{detail, incident}`. `detail` is a string, except the cooldown `429` (an object), a refused binding
+refresh confirmation (an object `{refresh, reason, attempts_left}`, below) and
+request-validation `422` (a list). `incident` is `{id, code, remedy}` for the
 incident the backend recorded for that answer (`remedy` is null for code
 `unexpected`), or null if recording failed or the path is an incident endpoint.
 An unmapped failure answers `500` with `detail` "unexpected server error:
@@ -58,12 +67,27 @@ so the next start isn't measured against a stale spoof position.
 | GET | `/api/clients` | — | `{clients:[{client_id, name, state}]}` | — |
 | POST | `/api/bind` | `{client_id, udid}` | `{ok:true}` | 404 unknown udid · 409 UUID taken / device already bound |
 | POST | `/api/rebind` | `{client_id, udid}` | `{ok:true}` | 404 |
+| POST | `/api/bind/refresh` | `{client_id, udid}` | `{ok:true, expires_in_s:300, attempts:3}` (never the code) | 404 unknown udid |
+| POST | `/api/bind/refresh/confirm` | `{client_id, udid, code}` (`code` 1 to 16 characters) | `{ok:true}` after the takeover | 404 unknown udid (string detail) · 403 `wrong_code` / `voided` · 410 `expired` · 404 `not_pending` |
+| GET | `/api/bind/refresh` | — | `{pending:[{udid, device_name, client_id, code, expires_in_s}]}` | — |
 | POST | `/api/follow` | `{follower_client_id, leader_client_id}` | `{ok:true}` | 404 unknown client · 400 self-follow |
 | POST | `/api/unfollow` | `{client_id}` | `{ok:true}` | 404 |
 
 `type` is `ios` or `android`. `/api/rebind` force-reassigns a device, evicting
 the previous binding — it's an operator escape hatch, not something the phone
 app calls.
+
+**Binding refresh.** `POST /api/bind/refresh` creates a pending request for the
+device (one per device; a new one replaces it) with a 4-digit code that is
+written to the backend log and listed by `GET /api/bind/refresh`, which serves
+the web UI and observatory banners; the phone app never calls the `GET`. The
+request lasts 5 minutes and 3 attempts. `POST /api/bind/refresh/confirm` with the
+right code takes the device over for that client ID like `/api/rebind`. A refusal
+carries `detail` `{refresh, reason, attempts_left}`: `refresh` is `wrong_code`
+(403, `binding.refresh_wrong_code`), `voided` (403, `binding.refresh_voided`,
+after the third wrong code), `expired` (410, `binding.refresh_expired`) or
+`not_pending` (404, `binding.refresh_not_pending`: never asked, used, voided,
+replaced, or lost to a restart). `reason` is a sentence the app can show as is.
 
 ## Incidents
 

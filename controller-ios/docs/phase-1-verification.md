@@ -70,11 +70,15 @@ Fill in **Result** (✅ / ❌) and **Notes** as you go.
 
 | # | Step | Expected | Result | Notes |
 |---|------|----------|--------|-------|
-| 5.1 | Settings → Identity → save a UUID already held by another device | Rejected; backend returns 409 | | |
+| 5.1 | Settings → Identity → save a UUID already held by another device | Rejected; backend returns 409; the reason shows under the field and "Already bound" offers a binding refresh (5.8), with no banner notice | | |
 | 5.2 | Single device connected, fresh install | UUID auto-binds with no device picking | | |
 | 5.3 | Map → Follow → *watch on map only* | Leader's position tracks on your map; your GPS untouched | | |
 | 5.4 | Map → Follow → *mirror onto this phone* | Your spoofed GPS follows the leader; Stop ends it | | |
 | 5.5 | Kill the backend while on the Map tab | Settings tab shows an unread badge; opening Settings clears it | | |
+| 5.6 | Two phones connected. Settings → Device → pick this iPhone | The Identity field fills with the device's exact name (not saved); the line under it reads "✓ matches <name>". Type another ID: "No device name matches. Save UUID binds this ID to the device picked below." With one phone, the field is left alone | | |
+| 5.7 | Type the name with a straight apostrophe and other case (`anna's iphone`) → Save UUID | Binds to the curly-apostrophe device; the hint shows ✓; Test connection works, and the backend sees the ID as `anna's iphone` | | |
+| 5.8 | With the phone held by another ID, save a different ID → "Request refresh" | The backend log shows `binding refresh code NNNN` and the web UI and observatory pages show a banner with the code and time left; type the code in "Enter binding code" → "UUID saved ✓", the banner disappears, the old ID no longer routes | | |
+| 5.9 | In the code prompt, enter a wrong code, then an empty one, then three wrong codes in a request; separately wait over 5 minutes | Wrong: the prompt returns with "Wrong code; 2 attempts left." and so on; empty: "Enter the 4-digit code."; third wrong or expiry: reason plus "Tap Save UUID to start again." under the field and a notice; nothing is rebound | | |
 
 ## 6. Errors, notices and the app log
 
