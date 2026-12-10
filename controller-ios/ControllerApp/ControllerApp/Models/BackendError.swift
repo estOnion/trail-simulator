@@ -17,6 +17,8 @@ struct BackendError: Error, Equatable, Sendable {
     var incident: IncidentRef? = nil
     /// A 429 whose detail is a cooldown object (IOS-11).
     var cooldown: CooldownDetail? = nil
+    /// A refused binding refresh confirmation (IOS-45).
+    var refresh: BindingRefreshDetail? = nil
     /// Raw error text, for the app log only (IOS-41).
     var technical: String = ""
 

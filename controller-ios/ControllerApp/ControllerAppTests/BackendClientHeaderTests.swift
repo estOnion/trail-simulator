@@ -92,4 +92,44 @@ final class BackendClientHeaderTests: XCTestCase {
             "uuid-9"
         )
     }
+
+    // IOS-04: characters outside Latin-1 are percent-encoded; plain ASCII is unchanged.
+    func testCurlyApostropheInClientIdAndDeviceNameIsPercentEncoded() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HeaderRecordingURLProtocol.self]
+        let client = BackendClient(
+            baseURL: URL(string: "http://localhost:8080")!,
+            deviceName: "Anna’s iPhone",
+            clientId: "Anna’s iPhone",
+            session: URLSession(configuration: config)
+        )
+        _ = try? await client.fetchStatus()
+        let req = HeaderRecordingURLProtocol.lastRequest
+        XCTAssertEqual(req?.value(forHTTPHeaderField: "X-Client-Id"), "Anna%E2%80%99s iPhone")
+        XCTAssertEqual(req?.value(forHTTPHeaderField: "X-Device-Name"), "Anna%E2%80%99s iPhone")
+    }
+
+    func testStatusAsAnotherClientIdEncodesIt() async throws {
+        let client = makeClient(deviceName: nil)
+        _ = try? await client.fetchStatus(asClientId: "Anna’s iPhone")
+        XCTAssertEqual(HeaderRecordingURLProtocol.lastRequest?.value(forHTTPHeaderField: "X-Client-Id"),
+                       "Anna%E2%80%99s iPhone")
+    }
+
+    func testReportUploadEncodesTheClientId() async throws {
+        let client = makeClient(deviceName: nil)
+        let report = ClientReport(reportId: "11111111-1111-4111-8111-111111111111", code: "client.unreachable",
+                                  message: "m", startedAt: Date(timeIntervalSince1970: 0),
+                                  endedAt: Date(timeIntervalSince1970: 1), attempts: 1,
+                                  appBuild: "1", osVersion: "iOS 26", log: nil)
+        _ = try? await client.uploadReports([report], clientId: "Anna’s iPhone", sentAt: Date())
+        XCTAssertEqual(HeaderRecordingURLProtocol.lastRequest?.value(forHTTPHeaderField: "X-Client-Id"),
+                       "Anna%E2%80%99s iPhone")
+    }
+
+    func testPlainAsciiHeaderValuesAreSentUnchanged() {
+        for plain in ["uuid-9", "Jack iPhone", "A.B_c-1 (x)", "Jack's iPhone"] {
+            XCTAssertEqual(BackendClient.headerValue(plain), plain)
+        }
+    }
 }

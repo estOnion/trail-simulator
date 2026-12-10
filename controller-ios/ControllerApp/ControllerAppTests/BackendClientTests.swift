@@ -359,6 +359,68 @@ final class BackendClientTests: XCTestCase {
         _ = await failure { _ = try await client.fetchStatus(asClientId: "Leader") }
         XCTAssertEqual(seen?.value(forHTTPHeaderField: "X-Client-Id"), "Leader")
     }
+
+    // MARK: - binding refresh (IOS-45, API-40, API-41)
+
+    func testRequestBindRefreshPostsClientAndDevice() async throws {
+        var seen: URLRequest?
+        var body: [String: Any] = [:]
+        let client = makeClient { req in
+            seen = req
+            body = (try? JSONSerialization.jsonObject(with: req.bodyData)) as? [String: Any] ?? [:]
+            return self.response(req, 200, #"{"ok":true,"expires_in_s":300,"attempts":3}"#)
+        }
+        try await client.requestBindRefresh(clientId: "Anna", udid: "UDID-A")
+        XCTAssertEqual(seen?.url?.path, "/api/bind/refresh")
+        XCTAssertEqual(seen?.httpMethod, "POST")
+        XCTAssertEqual(body["client_id"] as? String, "Anna")
+        XCTAssertEqual(body["udid"] as? String, "UDID-A")
+    }
+
+    func testConfirmBindRefreshPostsTheCode() async throws {
+        var seen: URLRequest?
+        var body: [String: Any] = [:]
+        let client = makeClient { req in
+            seen = req
+            body = (try? JSONSerialization.jsonObject(with: req.bodyData)) as? [String: Any] ?? [:]
+            return self.response(req, 200, #"{"ok":true}"#)
+        }
+        try await client.confirmBindRefresh(clientId: "Anna", udid: "UDID-A", code: "4821")
+        XCTAssertEqual(seen?.url?.path, "/api/bind/refresh/confirm")
+        XCTAssertEqual(seen?.httpMethod, "POST")
+        XCTAssertEqual(body["client_id"] as? String, "Anna")
+        XCTAssertEqual(body["udid"] as? String, "UDID-A")
+        XCTAssertEqual(body["code"] as? String, "4821")
+    }
+
+    func testWrongCodeIs403WithTheRefreshDetail() async {
+        let client = makeClient { req in
+            self.response(req, 403, #"{"detail":{"refresh":"wrong_code","reason":"Wrong code; 2 attempts left.","attempts_left":2},"incident":{"id":9,"code":"binding.refresh_wrong_code","remedy":"r"}}"#)
+        }
+        let e = await failure { try await client.confirmBindRefresh(clientId: "A", udid: "U", code: "0000") }
+        XCTAssertEqual(e?.status, 403)
+        XCTAssertEqual(e?.refresh, BindingRefreshDetail(refresh: "wrong_code", reason: "Wrong code; 2 attempts left.", attemptsLeft: 2))
+        XCTAssertEqual(e?.message, "Wrong code; 2 attempts left.")
+        XCTAssertEqual(e?.incident?.code, "binding.refresh_wrong_code")
+    }
+
+    func testExpiredCodeIs410WithTheRefreshDetail() async {
+        let client = makeClient { req in
+            self.response(req, 410, #"{"detail":{"refresh":"expired","reason":"The code expired after 5 minutes. Request a new binding refresh.","attempts_left":0}}"#)
+        }
+        let e = await failure { try await client.confirmBindRefresh(clientId: "A", udid: "U", code: "0000") }
+        XCTAssertEqual(e?.status, 410)
+        XCTAssertEqual(e?.refresh?.refresh, "expired")
+        XCTAssertEqual(e?.message, "The code expired after 5 minutes. Request a new binding refresh.")
+    }
+
+    func testAStringDetailHasNoRefreshDetail() async {
+        let client = makeClient { req in self.response(req, 404, #"{"detail":"No connected device with udid 'U'."}"#) }
+        let e = await failure { try await client.requestBindRefresh(clientId: "A", udid: "U") }
+        XCTAssertEqual(e?.status, 404)
+        XCTAssertNil(e?.refresh)
+        XCTAssertEqual(e?.message, "No connected device with udid 'U'.")
+    }
 }
 
 private extension URLRequest {

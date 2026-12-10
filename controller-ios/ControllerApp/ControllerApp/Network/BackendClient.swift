@@ -88,7 +88,7 @@ actor BackendClient: ReportUploading, IncidentCodeFetching {
     func fetchStatus(asClientId id: String) async throws -> StatusSnapshot {
         var req = URLRequest(url: url("/api/status"))
         applyDeviceHeader(&req)
-        req.setValue(id, forHTTPHeaderField: "X-Client-Id")
+        req.setValue(Self.headerValue(id), forHTTPHeaderField: "X-Client-Id")
         return try await perform(req) { try self.decoder.decode(StatusSnapshot.self, from: $0) }
     }
 
@@ -123,6 +123,20 @@ actor BackendClient: ReportUploading, IncidentCodeFetching {
     /// Binds this UUID to a device. A 409 is a rejection carrying the backend's reason.
     func bind(clientId: String, udid: String) async throws {
         _ = try await postJSON("/api/bind", body: BindBody(clientId: clientId, udid: udid), decode: Ok.self)
+    }
+
+    /// Asks for a binding refresh of `udid` for `clientId` (API-40, IOS-45).
+    /// The code is shown at the host, never returned here.
+    func requestBindRefresh(clientId: String, udid: String) async throws {
+        _ = try await postJSON("/api/bind/refresh", body: BindBody(clientId: clientId, udid: udid), decode: Ok.self)
+    }
+
+    /// Sends the code read at the host; a correct one takes the device over
+    /// (API-41). A refusal is a rejection whose `refresh` says why.
+    func confirmBindRefresh(clientId: String, udid: String, code: String) async throws {
+        _ = try await postJSON("/api/bind/refresh/confirm",
+                               body: ConfirmBody(clientId: clientId, udid: udid, code: code),
+                               decode: Ok.self)
     }
 
     func follow(leaderClientId: String) async throws {
@@ -196,6 +210,8 @@ actor BackendClient: ReportUploading, IncidentCodeFetching {
     private struct DevicesResponse: Decodable { let devices: [BackendDevice] }
     private struct BindBody: Encodable { let clientId: String; let udid: String
         enum CodingKeys: String, CodingKey { case clientId = "client_id"; case udid } }
+    private struct ConfirmBody: Encodable { let clientId: String; let udid: String; let code: String
+        enum CodingKeys: String, CodingKey { case clientId = "client_id"; case udid; case code } }
     private struct FollowBody: Encodable { let followerClientId: String; let leaderClientId: String
         enum CodingKeys: String, CodingKey { case followerClientId = "follower_client_id"; case leaderClientId = "leader_client_id" } }
     private struct UnfollowBody: Encodable { let clientId: String
@@ -213,16 +229,26 @@ actor BackendClient: ReportUploading, IncidentCodeFetching {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try ClientReport.makeEncoder().encode(ReportBatch(sentAt: sentAt, reports: reports))
-        if let id { req.setValue(id, forHTTPHeaderField: "X-Client-Id") }
+        if let id { req.setValue(Self.headerValue(id), forHTTPHeaderField: "X-Client-Id") }
         return try await perform(req) { try self.decoder.decode(UploadResult.self, from: $0) }
+    }
+
+    /// Percent-encodes a header value so characters outside Latin-1 (the curly
+    /// apostrophe in "Anna’s iPhone") arrive intact: iOS cuts a header value at
+    /// the first such character. Letters, digits, spaces and common punctuation
+    /// stay as they are; the backend decodes (IOS-04, API-05).
+    static func headerValue(_ value: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.insert(charactersIn: " ")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 
     private func applyDeviceHeader(_ req: inout URLRequest) {
         if let clientId {
-            req.setValue(clientId, forHTTPHeaderField: "X-Client-Id")
+            req.setValue(Self.headerValue(clientId), forHTTPHeaderField: "X-Client-Id")
         }
         if let name = deviceName {
-            req.setValue(name, forHTTPHeaderField: "X-Device-Name")
+            req.setValue(Self.headerValue(name), forHTTPHeaderField: "X-Device-Name")
         }
     }
 
@@ -315,8 +341,14 @@ actor BackendClient: ReportUploading, IncidentCodeFetching {
             cooldown = try? decoder.decode(CooldownDetail.self, from: raw)
             if let c = cooldown { message = c.reason }
         }
+        var refresh: BindingRefreshDetail? = nil
+        if let obj = detail as? [String: Any], obj["refresh"] != nil,
+           let raw = try? JSONSerialization.data(withJSONObject: obj) {
+            refresh = try? decoder.decode(BindingRefreshDetail.self, from: raw)
+            if let r = refresh { message = r.reason }
+        }
         return BackendError(kind: .rejected(status), message: message,
-                            incident: incident, cooldown: cooldown,
+                            incident: incident, cooldown: cooldown, refresh: refresh,
                             technical: "HTTP \(status): \(String(data: data, encoding: .utf8) ?? "")")
     }
 }
