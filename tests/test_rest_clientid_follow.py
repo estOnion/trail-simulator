@@ -116,3 +116,12 @@ def test_client_id_without_escapes_is_used_as_sent(tmp_path):
     c = _make(tmp_path, [("UDID-A", "Jack"), ("UDID-B", "Spare")])
     c.post("/api/bind", json={"client_id": "uuid-1", "udid": "UDID-A"})
     assert c.get("/api/status", headers={"X-Client-Id": "uuid-1"}).status_code == 200
+
+
+def test_loose_client_id_auto_binds_with_two_devices(tmp_path):
+    c = _make(tmp_path, [("UDID-A", "Jack"), ("UDID-B", "Anna’s iPhone")])
+    r = c.get("/api/status", headers={"X-Client-Id": "anna's iphone"})
+    assert r.status_code == 200
+    body = c.get("/api/devices").json()
+    entry = next(d for d in body["devices"] if d["udid"] == "UDID-B")
+    assert entry["bound_client_id"] == "anna's iphone"

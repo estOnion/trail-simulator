@@ -24,7 +24,7 @@ def diagnose_unroutable(
             "no devices registered — is the iPhone connected and paired?",
         )
     if client is not None:
-        udid = registry.resolve(client) or registry.default_udid()
+        udid = registry.match_name(client) or registry.default_udid()
         if udid is None:
             return Diagnosis(
                 "addressing.client_unmatched",

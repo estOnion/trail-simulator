@@ -45,6 +45,20 @@ def test_ws_live_auto_binds_client_named_after_its_device(tmp_path):
         assert snap["state"] == "idle"
 
 
+def test_ws_live_auto_binds_a_loosely_matching_client_id(tmp_path):
+    store = Store(path=tmp_path / "s.db")
+    registry = DeviceRegistry()
+    registry.register(udid="UDID-A", name="Jack")
+    registry.register(udid="UDID-B", name="Anna’s iPhone")
+    manager = SessionManager(device_factory=lambda u: _StubDevice(), store=store)
+    app = FastAPI()
+    app.include_router(build_ws_router(manager, registry))
+    client = TestClient(app)
+    with client.websocket_connect("/ws/live?client=anna's%20IPHONE") as ws:
+        assert json.loads(ws.receive_text())["state"] == "idle"
+    assert registry.resolve_client("anna's IPHONE") == "UDID-B"
+
+
 def test_ws_live_unbound_client_closed(tmp_path):
     client = _app(tmp_path)
     connected = False

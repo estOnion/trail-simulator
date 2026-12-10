@@ -1,9 +1,11 @@
 # tests/test_registry_clientid.py
 import pytest
+from trail_simulator.api.diagnostics import diagnose_unroutable
 from trail_simulator.device.registry import (
     DeviceAlreadyBoundError,
     DeviceRegistry,
     DuplicateClientIdError,
+    normalize_name,
 )
 
 
@@ -88,6 +90,69 @@ def test_auto_bind_unknown_name_falls_back_to_single_device_rule():
     assert r.auto_bind("Ghost") == "UDID-A"
     r2 = _reg(("UDID-A", "Jack"), ("UDID-B", "Anna"))
     assert r2.auto_bind("Ghost") is None
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("Anna’s iPhone", "anna's iphone"),
+        ("Anna‘s iPhone", "anna's iphone"),
+        ("Anna`s iPhone", "anna's iphone"),
+        ("Anna´s iPhone", "anna's iphone"),
+        ("  ANNA'S   iPhone ", "anna's iphone"),
+        ("Anna\tiPhone\n", "anna iphone"),
+        ("Anna", "anna"),
+    ],
+)
+def test_normalize_name(raw, expected):
+    assert normalize_name(raw) == expected
+
+
+def test_loose_auto_bind_keeps_the_raw_client_id():
+    r = _reg(("UDID-A", "Jack"), ("UDID-B", "Anna’s iPhone"))
+    assert r.auto_bind("anna's  IPHONE") == "UDID-B"
+    assert r.resolve_client("anna's  IPHONE") == "UDID-B"
+    assert r.client_for("UDID-B") == "anna's  IPHONE"
+
+
+def test_exact_name_beats_a_loose_twin():
+    r = _reg(("UDID-A", "Anna's iPhone"), ("UDID-B", "Anna’s iPhone"))
+    assert r.match_name("Anna’s iPhone") == "UDID-B"
+    assert r.auto_bind("Anna’s iPhone") == "UDID-B"
+    assert r.auto_bind("Anna's iPhone") == "UDID-A"
+
+
+def test_ambiguous_loose_match_matches_nothing():
+    r = _reg(("UDID-A", "Anna's iPhone"), ("UDID-B", "Anna’s iPhone"))
+    assert r.match_name("ANNA'S IPHONE") is None
+    assert r.auto_bind("ANNA'S IPHONE") is None
+    assert r.resolve_client("ANNA'S IPHONE") is None
+
+
+def test_loose_match_on_a_held_device_binds_nothing():
+    r = _reg(("UDID-A", "Jack"), ("UDID-B", "Anna’s iPhone"))
+    r.bind("someone-else", "UDID-B")
+    assert r.auto_bind("anna's iphone") is None
+    assert r.client_for("UDID-B") == "someone-else"
+
+
+def test_a_prefix_is_not_a_match():
+    r = _reg(("UDID-A", "Jack"), ("UDID-B", "Anna’s iPhone"))
+    assert r.match_name("Anna") is None
+    assert r.auto_bind("Anna") is None
+
+
+def test_diagnose_says_device_held_for_a_loose_match_on_a_held_device():
+    r = _reg(("UDID-A", "Jack"), ("UDID-B", "Anna’s iPhone"))
+    r.bind("someone-else", "UDID-B")
+    why = diagnose_unroutable(r, "anna's iphone", None)
+    assert why.code == "addressing.device_held"
+
+
+def test_resolve_stays_exact():
+    r = _reg(("UDID-A", "Anna’s iPhone"))
+    assert r.resolve("anna's iphone") is None
+    assert r.resolve("Anna’s iPhone") == "UDID-A"
 
 
 def test_force_bind_takes_over_device_from_another_client():

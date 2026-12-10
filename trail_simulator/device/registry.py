@@ -5,6 +5,15 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
+# DEV-17 / ADR-0063: apostrophe forms that count as one character when a client
+# ID is matched to a device name.
+_APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "`": "'", "´": "'"})
+
+
+def normalize_name(name: str) -> str:
+    """Loose form of a name: one apostrophe form, lower case, single spaces."""
+    return " ".join(name.translate(_APOSTROPHES).lower().split())
+
 
 class DuplicateDeviceNameError(RuntimeError):
     """Two iPhones report the same DeviceName — the user must rename one."""
@@ -69,6 +78,17 @@ class DeviceRegistry:
     def resolve(self, name: str) -> str | None:
         return self._by_name.get(name)
 
+    def match_name(self, text: str) -> str | None:
+        """UDID of the device whose name `text` matches (DEV-17): an exact name
+        wins; otherwise the one device whose name is equal under
+        `normalize_name`. Two or more loose matches match nothing."""
+        udid = self._by_name.get(text)
+        if udid is not None:
+            return udid
+        wanted = normalize_name(text)
+        loose = [u for u, n in self._by_udid.items() if normalize_name(n) == wanted]
+        return loose[0] if len(loose) == 1 else None
+
     def name_for(self, udid: str) -> str | None:
         return self._by_udid.get(udid)
 
@@ -116,14 +136,16 @@ class DeviceRegistry:
         """Bind `client_id` to a device without an explicit POST /api/bind.
 
         Two signals, tried in order:
-          1. `client_id` matches a registered DeviceName exactly. The iOS app
-             defaults its identity to UIDevice.current.name, so a phone that
-             has not overridden it in Settings names itself.
+          1. `client_id` matches a registered DeviceName (exactly, else loosely;
+             see `match_name`). The iOS app defaults its identity to
+             UIDevice.current.name, so a phone that has not overridden it in
+             Settings names itself. The binding is stored under `client_id` as
+             sent.
           2. Exactly one device is registered, so there is nothing to guess.
         Returns None when neither applies, or when the device that would be
         chosen is already held by another client.
         """
-        udid = self._by_name.get(client_id)
+        udid = self.match_name(client_id)
         if udid is None and len(self._by_udid) == 1:
             udid = next(iter(self._by_udid))
         if udid is None:
