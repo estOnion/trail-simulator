@@ -21,8 +21,8 @@ one you mean. Resolution order:
 The app percent-encodes both header values (iOS cuts a header value at the first
 character outside Latin-1, such as the curly apostrophe in `Anna’s iPhone`, which
 goes out as `Anna%E2%80%99s iPhone`); the backend percent-decodes them as UTF-8.
-A value without `%` escapes is used as sent. The `?client=` query value is not
-decoded.
+A value without `%` escapes is used as sent. The `?client=` query value gets no
+extra decoding.
 
 Failures are `404` when the name or UUID isn't registered, and `409` with
 `Multiple devices registered; send X-Device-Name header.` when the request is

@@ -115,8 +115,8 @@ class DeviceRegistry:
     def force_bind(self, client_id: str, udid: str) -> None:
         """Operator takeover: reassign `udid` to `client_id`, evicting whatever
         client currently holds the device and detaching `client_id` from any
-        device it previously held. Backend-only (not exposed to the phone app);
-        the regular bind() refuses collisions."""
+        device it previously held. Used by operator takeover and by a confirmed
+        binding refresh (DEV-54); the regular bind() refuses collisions."""
         old_client = self._udid_to_client.get(udid)
         if old_client is not None and old_client != client_id:
             self._client_to_udid.pop(old_client, None)

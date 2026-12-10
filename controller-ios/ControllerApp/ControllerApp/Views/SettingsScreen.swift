@@ -306,7 +306,7 @@ struct SettingsScreen: View {
             try await client.requestBindRefresh(clientId: offer.clientId, udid: offer.udid)
             codeText = ""
             refreshMessage = nil
-            showCodePrompt = true
+            await promptForCodeAgain()  // let the "Already bound" alert finish dismissing
         } catch {
             refreshOffer = nil
             identityError = "Couldn't request a binding refresh — check the backend connection."
