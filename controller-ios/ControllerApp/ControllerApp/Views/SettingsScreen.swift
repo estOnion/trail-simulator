@@ -23,6 +23,17 @@ struct SettingsScreen: View {
     @State private var clientIdText: String = ""
     @State private var savingIdentity: Bool = false
     @State private var identityError: String? = nil
+    // Binding refresh after a 409 on saving the client ID (IOS-45).
+    private struct RefreshOffer {
+        let clientId: String
+        let udid: String
+        let reason: String
+    }
+    @State private var refreshOffer: RefreshOffer? = nil
+    @State private var showRefreshOffer = false
+    @State private var showCodePrompt = false
+    @State private var codeText = ""
+    @State private var refreshMessage: String? = nil
 
     private enum ProbeMessage: Equatable {
         case ok(String)
@@ -82,6 +93,10 @@ struct SettingsScreen: View {
                         Task { await saveIdentity() }
                     }
                     .disabled(savingIdentity || clientIdText.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if let hint = matchHint {
+                        Text(hint.text).font(.caption)
+                            .foregroundStyle(hint.matches ? Color.green : Color.secondary)
+                    }
                     if let identityError {
                         Text(identityError).font(.caption).foregroundStyle(.red)
                     } else {
@@ -163,6 +178,23 @@ struct SettingsScreen: View {
                 clientIdText = config.clientId
             }
             .task { await loadDevices() }
+            .alert("Already bound", isPresented: $showRefreshOffer) {
+                Button("Request refresh") { Task { await requestRefresh() } }
+                Button("Cancel", role: .cancel) { refreshOffer = nil }
+            } message: {
+                Text("\(refreshOffer?.reason ?? "")\n\nRequest binding refresh? The backend will show a 4-digit code on the Mac.")
+            }
+            .alert("Enter binding code", isPresented: $showCodePrompt) {
+                TextField("4-digit code", text: $codeText)
+                    .keyboardType(.numberPad)
+                Button("Confirm") { Task { await confirmRefresh() } }
+                Button("Cancel", role: .cancel) {
+                    refreshOffer = nil
+                    refreshMessage = nil
+                }
+            } message: {
+                Text(refreshMessage ?? "Read the 4-digit code from the backend's log or web page.")
+            }
             .sheet(isPresented: $showLog) {
                 LogScreen(log: appLog, client: client, backendURL: config.baseURL)
             }
@@ -175,8 +207,23 @@ struct SettingsScreen: View {
             set: { newValue in
                 config.deviceName = newValue
                 config.save()
+                // A pick the user made puts the device's exact name in the
+                // client ID field, unsaved (IOS-23, ADR-0065). loadDevices()
+                // sets config directly, so an automatic selection never lands here.
+                if let newValue { clientIdText = newValue }
             }
         )
+    }
+
+    /// Under the client ID field (IOS-44): whether the text matches a listed
+    /// device name by the backend's rule.
+    private var matchHint: (text: String, matches: Bool)? {
+        guard !devices.isEmpty,
+              !clientIdText.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        if let name = NameMatch.match(clientIdText, in: devices.map(\.name)) {
+            return ("✓ matches \(name)", true)
+        }
+        return ("No device name matches. Save UUID binds this ID to the device picked below.", false)
     }
 
     private func loadDevices() async {
@@ -228,17 +275,79 @@ struct SettingsScreen: View {
 
         do {
             try await client.bind(clientId: newId, udid: udid)
-            config.clientId = newId
-            config.save()
-            await client.updateClientId(newId)
-            probeMessage = .ok("UUID saved ✓")
+            await applyIdentity(newId)
         } catch let e as BackendError where e.status == 409 {
             // 409 covers both "that UUID is taken" and "that device is already
-            // controlled by another phone" — surface the backend's reason.
+            // controlled by another phone" — answered in place with the
+            // backend's reason and an offer of a binding refresh (IOS-22,
+            // IOS-37, IOS-45); no notice.
             identityError = e.message
-            raise(e)
+            appLog.logFailure(e)
+            refreshOffer = RefreshOffer(clientId: newId, udid: udid, reason: e.message)
+            showRefreshOffer = true
         } catch {
             identityError = "Couldn't validate UUID — check the backend connection."
+            raise(error)
+        }
+    }
+
+    /// The client ID is accepted: keep it and use it from now on.
+    private func applyIdentity(_ id: String) async {
+        config.clientId = id
+        config.save()
+        await client.updateClientId(id)
+        identityError = nil
+        probeMessage = .ok("UUID saved ✓")
+    }
+
+    private func requestRefresh() async {
+        guard let offer = refreshOffer else { return }
+        do {
+            try await client.requestBindRefresh(clientId: offer.clientId, udid: offer.udid)
+            codeText = ""
+            refreshMessage = nil
+            showCodePrompt = true
+        } catch {
+            refreshOffer = nil
+            identityError = "Couldn't request a binding refresh — check the backend connection."
+            raise(error)
+        }
+    }
+
+    /// Shows the code prompt again once the alert that sent us here has gone.
+    private func promptForCodeAgain() async {
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        showCodePrompt = true
+    }
+
+    private func confirmRefresh() async {
+        guard let offer = refreshOffer else { return }
+        let code = codeText.trimmingCharacters(in: .whitespaces)
+        if code.isEmpty {
+            refreshMessage = "Enter the 4-digit code."
+            await promptForCodeAgain()
+            return
+        }
+        do {
+            try await client.confirmBindRefresh(clientId: offer.clientId, udid: offer.udid, code: code)
+            refreshOffer = nil
+            refreshMessage = nil
+            await applyIdentity(offer.clientId)
+        } catch let e as BackendError where e.refresh?.refresh == "wrong_code" {
+            // The reason says how many attempts are left; ask again in place.
+            appLog.logFailure(e)
+            refreshMessage = e.message
+            codeText = ""
+            await promptForCodeAgain()
+        } catch let e as BackendError where e.refresh != nil {
+            refreshOffer = nil
+            refreshMessage = nil
+            identityError = e.message + " Tap Save UUID to start again."
+            raise(e)
+        } catch {
+            refreshOffer = nil
+            refreshMessage = nil
+            identityError = "Couldn't confirm the binding refresh — check the backend connection."
             raise(error)
         }
     }
