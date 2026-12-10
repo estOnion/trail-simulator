@@ -57,6 +57,11 @@ enum ActionTable {
         "addressing.device_held": Row(title: "Another client holds this iPhone", action: .openAdminPanel),
         "binding.conflict": Row(title: "That client ID or phone is already paired", action: .openAdminPanel),
         "binding.unknown_device": Row(title: "That phone is no longer connected", action: nil),
+        // The screens that show these (Settings, IOS-45) already hold Save UUID.
+        "binding.refresh_wrong_code": Row(title: "That code is wrong", action: nil),
+        "binding.refresh_voided": Row(title: "Too many wrong codes", action: nil),
+        "binding.refresh_expired": Row(title: "The code expired", action: nil),
+        "binding.refresh_not_pending": Row(title: "No binding refresh is waiting", action: nil),
         "follow.unknown_client": Row(title: "That leader is no longer bound", action: nil),
         "follow.self": Row(title: "A phone cannot follow itself", action: nil),
         "geocode.service_down": Row(title: "Address search is unavailable", action: nil),

@@ -82,7 +82,8 @@ _ENTRIES = [
        "save the client ID to bind it."),
     _e("addressing.device_held", (REJECTION,),
        "Another client holds this phone; use that client's ID, or Take over from "
-       "the web UI's admin panel."),
+       "the web UI's admin panel, or save the client ID in the Controller app and "
+       "request a binding refresh."),
     _e("addressing.unknown_device", (REJECTION,),
        "The saved device name no longer matches; pick a device from the "
        "backend's list again."),
@@ -90,10 +91,25 @@ _ENTRIES = [
        "Several phones are connected; send a client ID (Controller app Settings) "
        "or choose a device in the web UI."),
     _e("binding.conflict", (REJECTION,),
-       "That client ID or phone is already paired; choose another client ID, or "
-       "have the operator take over."),
+       "That client ID or phone is already paired; choose another client ID, "
+       "request a binding refresh from the Controller app (the host shows a "
+       "4-digit code), or have the operator take over."),
     _e("binding.unknown_device", (REJECTION,),
        "That phone is no longer connected; refresh the device list."),
+    _e("binding.refresh_wrong_code", (REJECTION,),
+       "The code did not match; read the 4-digit code again from the backend's log "
+       "or the binding refresh banner on the web UI. Three wrong codes void the "
+       "request."),
+    _e("binding.refresh_voided", (REJECTION,),
+       "Three wrong codes voided the request; in the Controller app, save the "
+       "client ID again and request a new binding refresh."),
+    _e("binding.refresh_expired", (REJECTION,),
+       "The code is valid for 5 minutes and has expired; in the Controller app, "
+       "save the client ID again and request a new binding refresh."),
+    _e("binding.refresh_not_pending", (REJECTION,),
+       "No binding refresh is waiting for that client and phone (never requested, "
+       "already used, replaced by a newer request, or the backend restarted); "
+       "request a new one from the Controller app."),
     _e("follow.unknown_client", (REJECTION,),
        "That client is no longer bound; refresh the follow list."),
     _e("follow.self", (REJECTION,),
