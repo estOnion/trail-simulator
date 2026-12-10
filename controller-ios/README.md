@@ -67,7 +67,7 @@ The bundled `Info.plist` already declares the keys the app needs:
 
    The URL baked into the app is `http://127.0.0.1:8787`, which is only useful in the iOS Simulator on the same Mac. On a physical iPhone you have to point it at the Mac's LAN IP anyway.
 2. In TrailController, tap the **gear** icon (top right) → **Settings**.
-3. In the **Backend** field, enter the Mac's address as a full URL, e.g. `http://192.168.1.50:8080` (use your Mac's actual LAN IP).
+3. In the **Backend** field, enter the Mac's address as a full URL **including the port**, e.g. `http://my-mac.local:8080` (the name from `scutil --get LocalHostName` on that Mac, plus `.local`) or `http://192.168.1.50:8080` (its LAN IP). Leave out `:8080` and the app tries port 80 and can't find the backend.
 4. Tap **Test connection**. On success you'll see `OK — state: idle`. On failure you'll see `Failed: …` — check that the backend is running with `--host 0.0.0.0`, that both devices are on the same Wi-Fi, and that the IP/port are correct.
 5. Tap **Save**. The app reconnects the `/ws/live` WebSocket to the new address and persists it for next launch.
 

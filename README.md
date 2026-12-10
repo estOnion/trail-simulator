@@ -36,7 +36,9 @@ state lives in a local SQLite DB so the anti-teleport gate survives restarts.
 ## Requirements
 
 - macOS 13+ (Sequoia tested)
-- Python 3.11+
+- Python 3.11 to 3.13 (CI tests both ends); `uv sync` uses 3.13, pinned in `.python-version`.
+  On 3.15 some dependencies (Pillow, via `pymobiledevice3`) have no prebuilt
+  wheels yet and fail to build.
 - iPhone with Developer Mode on (Settings → Privacy & Security → Developer Mode)
 - iPhone trusted ("Trust This Computer"), tethered via USB at least once
 - `sudo`, for `tunneld` on iOS 17+
@@ -85,6 +87,11 @@ uv run trail-simulator          # or: python -m trail_simulator
 The UI opens at http://127.0.0.1:8787. Click an origin and a destination, pick a
 speed, press **Walk**. `Ctrl-C` stops it and sends `.clear()` so the spoof
 releases cleanly.
+
+> **Using the iPhone app?** Don't start it this way. The defaults bind to
+> `127.0.0.1:8787`, which the phone can't reach. Always pass both flags:
+> `uv run trail-simulator --host 0.0.0.0 --port 8080` (see
+> [TrailController](#trailcontroller-ios-app)).
 
 This two-terminal flow is the path that's actually been used. There's also an
 always-on [home base station](#home-base-station) setup that skips both
@@ -253,8 +260,15 @@ Use **port 8080, not 8787.** pymobiledevice3's RSD tunnel listens on
 own outbound request intercepted by its own tunnel, and spoofing silently
 fails. Any other free port works.
 
-On the iPhone: TrailController → **Settings** → `http://<mac-LAN-IP>:8080` →
-**Test connection** → **Save**. The Map tab's state pill turns green once
+Always pass `--port 8080` (and `--host 0.0.0.0`). Without them the backend
+listens on `127.0.0.1:8787` and the app can't find it.
+
+On the iPhone: TrailController → **Settings** → `http://<mac-name>.local:8080` →
+**Test connection** → **Save**. The URL **must include the port** (`:8080`);
+without it the app tries port 80 and finds nothing. `<mac-name>` is the output
+of `scutil --get LocalHostName` on the Mac running the backend, and the
+`.local` name keeps working when the Mac's IP changes. The LAN IP
+(`http://<mac-LAN-IP>:8080`) works too. The Map tab's state pill turns green once
 `/ws/live` connects. First launch asks for Local Network permission, plus
 HealthKit if you want the Health tab.
 
