@@ -36,7 +36,12 @@ class Identity:
     def for_request(self, request: Any) -> dict:
         """Mirror of the REST resolver: client ID wins, else device name."""
         headers, query = request.headers, request.query_params
-        client = headers.get("x-client-id") or query.get("client") or None
+        # The app percent-encodes X-Client-Id (IOS-04); decode the header like
+        # the REST resolver does, but never the query value.
+        header_client = headers.get("x-client-id")
+        if header_client is not None:
+            header_client = unquote(header_client)
+        client = header_client or query.get("client") or None
         if client:
             return self.for_udid(self._registry.resolve_client(client), client)
         name = headers.get("x-device-name")

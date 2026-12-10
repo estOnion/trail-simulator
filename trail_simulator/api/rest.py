@@ -78,6 +78,11 @@ def build_router(
         client: str | None,
         device: str | None,
     ) -> SessionController:
+        # The iOS app percent-encodes the client ID (IOS-04) because iOS cuts a
+        # header value at the first non-Latin-1 character (curly apostrophe).
+        # Decode it; IDs without '%' pass through unchanged.
+        if x_client_id is not None:
+            x_client_id = unquote(x_client_id)
         cid = x_client_id or client
         if cid:
             udid = registry.resolve_client(cid)

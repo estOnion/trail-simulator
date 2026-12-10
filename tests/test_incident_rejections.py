@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from urllib.parse import quote
 
 import pytest
 from fastapi import FastAPI
@@ -318,3 +319,21 @@ def test_accepted_live_stream_records_nothing(tmp_path):
         ws.receive_text()
 
     assert journal.list()[0] == []
+
+
+def test_percent_encoded_client_id_is_stored_decoded(tmp_path):
+    # IOS-04, API-05: the journal records who asked as the decoded client ID.
+    client, journal, _, registry = _make(tmp_path)
+    raw = "Anna’s iPhone"
+    registry.bind(raw, "UDID-A")
+
+    r = client.post(
+        "/api/session",
+        json={**FAR_START, "destinations": DESTS, "speed_kmh": 5.0},
+        headers={"X-Client-Id": quote(raw, safe="")},
+    )
+
+    assert r.status_code == 429
+    row = journal.get(r.json()["incident"]["id"])
+    assert row["client_id"] == raw
+    assert row["device_name"] == "Jack"

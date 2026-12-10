@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -81,6 +82,19 @@ def test_reports_are_stored_one_incident_each(rig):
     assert cf["app_build"] == "42" and cf["os_version"] == "iOS 18.1"
     assert cf["client_started_at"] == "2026-10-31T10:00:00+00:00"
     assert row["remedy"]
+
+
+def test_percent_encoded_client_id_is_stored_decoded(rig):
+    client, journal, _ = rig
+    raw = "Anna’s iPhone"
+    # The phone's device is bound under the raw ID (IOS-04).
+    client.post("/api/rebind", json={"client_id": raw, "udid": "UDID-A"})
+
+    r = _post(client, [_report()], headers={"X-Client-Id": quote(raw, safe="")})
+
+    row = journal.get(r.json()["accepted"][0]["id"])
+    assert row["client_id"] == raw
+    assert row["device_name"] == "Jack"
 
 
 def test_repeated_upload_creates_nothing_new_and_lists_duplicates(rig):

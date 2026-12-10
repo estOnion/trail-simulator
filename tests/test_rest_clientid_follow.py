@@ -1,4 +1,6 @@
 # tests/test_rest_clientid_follow.py
+from urllib.parse import quote
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -95,3 +97,22 @@ def test_follow_unknown_leader_404(tmp_path):
     c.post("/api/bind", json={"client_id": "f", "udid": "UDID-A"})
     r = c.post("/api/follow", json={"follower_client_id": "f", "leader_client_id": "ghost"})
     assert r.status_code == 404
+
+
+def test_percent_encoded_client_id_resolves_to_the_raw_binding(tmp_path):
+    # IOS-04: the app sends X-Client-Id percent-encoded; the binding is made
+    # under the raw ID.
+    c = _make(tmp_path, [("UDID-A", "Jack"), ("UDID-B", "Spare")])
+    raw = "Anna’s iPhone"
+    assert c.post("/api/bind", json={"client_id": raw, "udid": "UDID-A"}).status_code == 200
+    r = c.get("/api/status", headers={"X-Client-Id": quote(raw, safe="")})
+    assert r.status_code == 200
+    assert c.get("/api/clients").json()["clients"] == [
+        {"client_id": raw, "name": "Jack", "state": "idle"}
+    ]
+
+
+def test_client_id_without_escapes_is_used_as_sent(tmp_path):
+    c = _make(tmp_path, [("UDID-A", "Jack"), ("UDID-B", "Spare")])
+    c.post("/api/bind", json={"client_id": "uuid-1", "udid": "UDID-A"})
+    assert c.get("/api/status", headers={"X-Client-Id": "uuid-1"}).status_code == 200

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import unquote
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Query
@@ -72,6 +73,9 @@ def build_incident_router(journal: Journal, identity: Identity, registry: Any) -
                     status_code=422,
                     detail=f"{rep.code!r} is not a client-failure code",
                 )
+        # The app percent-encodes X-Client-Id (IOS-04); decode it as REST does.
+        if x_client_id is not None:
+            x_client_id = unquote(x_client_id)
         udid = registry.resolve_client(x_client_id) if x_client_id else None
         ids = identity.for_udid(udid, x_client_id)
         # Client times -> host clock, using the clock difference at upload.
