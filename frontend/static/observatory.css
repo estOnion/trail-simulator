@@ -212,3 +212,6 @@ table.grouped td.remedy { color: var(--muted); font-size: 13px; }
   table.grouped td.num:nth-of-type(3)::before { content: "occurrences "; color: var(--muted); }
   .item .msg { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 }
+
+.refresh-banner { margin: 8px 16px; padding: 8px 12px; background: var(--reject-bg); color: var(--reject); border: 1px solid var(--reject); border-radius: 4px; }
+.refresh-banner[hidden] { display: none; }

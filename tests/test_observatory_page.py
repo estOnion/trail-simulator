@@ -37,6 +37,21 @@ def test_web_ui_links_to_the_observatory(tmp_path):
     assert 'href="/observatory"' in client.get("/").text
 
 
+def test_refresh_banner_script_is_served(tmp_path):
+    r = _client(tmp_path).get("/static/refresh-banner.js")
+
+    assert r.status_code == 200
+    assert "/api/bind/refresh" in r.text
+
+
+def test_both_pages_carry_the_refresh_banner(tmp_path):
+    client = _client(tmp_path)
+    for path in ("/", "/observatory"):
+        html = client.get(path).text
+        assert 'id="refresh-banner"' in html, path
+        assert "/static/refresh-banner.js" in html, path
+
+
 def test_neither_page_is_served_when_the_frontend_folder_is_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(main_mod, "FRONTEND_DIR", tmp_path / "missing")
     client = _client(tmp_path)

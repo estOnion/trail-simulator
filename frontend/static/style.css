@@ -12,6 +12,8 @@ body.picking #map { cursor: crosshair; }
 }
 #panel h1 { font-size: 20px; margin: 0 0 4px; }
 #panel .obs-link { margin: 0 0 12px; font-size: 12px; }
+.refresh-banner { margin: 0 0 12px; padding: 6px 8px; font-size: 12px; background: #fff3d6; color: #6b4600; border: 1px solid #e3c36a; border-radius: 4px; }
+.refresh-banner[hidden] { display: none; }
 .err a { margin-left: 4px; }
 #panel section {
   margin-bottom: 16px;
