@@ -78,6 +78,21 @@ install, stop the terminal tunneld and run `sudo ./scripts/install.sh --tunneld-
 tunnel has gone stale (Wi-Fi sleep, a cable glitch), the backend asks tunneld to
 replace that tunnel itself, at most once a minute per phone.
 
+That install is a one-time step. Afterwards there is nothing to run for tunneld:
+launchd starts it at every boot and restarts it whenever it exits, so skip the
+first terminal. Starting a second tunneld by hand then fails with
+`address already in use` on port 49151, which only means the service is already
+up. You touch it again in two cases:
+
+- After upgrading `pymobiledevice3` or rebuilding `.venv`, restart it so it
+  loads the new code:
+  `sudo launchctl kickstart -k system/com.trail-simulator.tunneld`.
+- After moving or renaming the project folder, re-run the installer from the
+  new place (see [Gotchas](#gotchas)).
+
+The app is not part of that install. It still needs starting by hand, also after
+a reboot, unless you do the full base-station install.
+
 The second runs the app:
 
 ```bash
@@ -312,8 +327,9 @@ these writes. That path is out of scope.
 ## Home base station
 
 **Untested on real hardware.** The install scripts and launchd jobs are written
-and the flow below is what they're meant to do, but none of it has been run on
-an actual always-on Mac with a real iPhone. Expect to debug it. In particular,
+and the flow below is what they're meant to do, but apart from the tunneld-only
+install none of it has been run on an actual always-on Mac with a real iPhone.
+Expect to debug it. In particular,
 the installer serves on port 8787, which is the port the
 [TrailController section](#trailcontroller-ios-app) warns against for a
 physical iPhone — whether that collision applies to a LAN hostname in Safari or
@@ -342,7 +358,8 @@ use `sudo ./scripts/install.sh --tunneld-only`; it leaves the app's LaunchAgent
 alone. A tunneld started from a terminal is not restarted when it exits.
 Stop any tunneld running in a terminal first: while one holds port 49151 the
 installer refuses to install (the daemon could not bind the port and would keep
-failing).
+failing). This tunneld-only install is the one part of this section that has
+been run on a real Mac with a real iPhone.
 
 Setup, on a USB-tethered iPhone:
 
@@ -371,6 +388,25 @@ Logs and `trail-simulator.db` stay put.
 
 ### Gotchas
 
+- **Keep the project out of `~/Documents`, `~/Desktop` and `~/Downloads`.**
+  macOS privacy protection stops a LaunchDaemon from reading those folders, even
+  as root. The installer then ends with `tunneld: not up yet`, and
+  `/var/log/trail-simulator/tunneld.log` repeats
+  `PermissionError: [Errno 1] Operation not permitted` on `.venv/pyvenv.cfg`.
+  A tunneld started from a terminal is not affected, which hides the problem
+  until you install the service. Put the project somewhere like
+  `~/Development`.
+- **Moving the project folder.** The tunneld service and the launchers in
+  `.venv/bin` store the folder's full path. After a move,
+  `sudo "$PWD/.venv/bin/pymobiledevice3" remote tunneld` fails with
+  `unable to execute ...: No such file or directory`, though
+  `sudo "$PWD/.venv/bin/python" -m pymobiledevice3 remote tunneld` still works.
+  Rebuild the venv (`uv sync`) and re-run the installer from the new place.
+- **Root-owned files in `.venv`.** A tunneld run with `sudo` writes root-owned
+  `__pycache__` folders into the venv, and a later `uv sync --reinstall` then
+  stops with `Permission denied`. Remove the venv with `sudo rm -rf .venv` and
+  rebuild it with `uv sync --compile-bytecode`, which creates those folders as
+  you first.
 - **Wi-Fi deep sleep.** Idle with the screen off, iOS sleeps the Wi-Fi radio and
   tunneld sees the device drop. DVT reconnects on backoff, but expect a
   multi-second gap in commanded GPS. Keep the phone charging, or leave the cable
