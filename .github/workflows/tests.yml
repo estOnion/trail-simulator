@@ -15,6 +15,11 @@ concurrency:
 jobs:
   pytest:
     runs-on: ubuntu-latest
+    # Every uv command in the job uses the matrix interpreter. Without this,
+    # `uv run` falls back to .python-version (3.13), rebuilds the venv without
+    # the dev extra, and pytest is missing on the 3.11 leg.
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
     strategy:
       fail-fast: false
       matrix:
@@ -33,7 +38,7 @@ jobs:
           cache-suffix: py${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: uv sync --extra dev --python ${{ matrix.python-version }}
+        run: uv sync --extra dev
 
       - name: Run tests
-        run: uv run pytest -q
+        run: uv run --extra dev pytest -q
